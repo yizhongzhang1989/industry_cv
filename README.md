@@ -4,6 +4,18 @@
 
 当前可用能力：RTSP 采集、纽扣电池检测与稳定跟踪、平面标定及尺寸估计。LR41 是第一个已验证案例，核心检测支持均匀光和侧光；[案例记录](knowledge/cases/2026-11-26-button-battery/README.md)保存适用条件、失败样例及实测结果。
 
+`dev` 新增两组跨项目能力：
+
+- 相机内参、eye-in-hand / eye-to-hand：调用嵌套的 `camera_calibration_toolkit`，按其 README
+  生成原生报告；导出该工具库定义顺序的完整角点，并评估独立实测访问误差。
+  见[标定示例](examples/calibration/README.md)。
+- CPU SfM、去畸变训练数据、Gaussian Splatting：调用 PyCOLMAP 和显式指定的 Brush
+  可执行文件，保存模型、训练日志及渲染评估。见[重建指南](docs/guides/reconstruction.md)。
+
+两组能力均不操作机器人。原图、位姿、遮挡区域、现场坐标和运动策略由调用项目提供。
+安装源码时先 `git submodule update --init --recursive`；按需安装
+`pip install -e '.[calibration,reconstruction]'`。导入库不加载工具库或启动训练程序。
+
 ## 安装与调用
 
 Python 3.10+，CPU 即可；当前运行依赖为 NumPy 和 OpenCV，不依赖 ROS 或机器人 SDK。

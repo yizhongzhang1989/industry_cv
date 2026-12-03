@@ -5,7 +5,15 @@ from .core.frame import Frame
 from .detectors.button_battery import BatteryDetector, Detection, DetectorConfig
 from .geometry.planar import PlanarCalibration
 from .pipelines.button_battery import ButtonBatteryPipeline
+from .pipelines.camera_calibration import (
+    CalibrationView,
+    CameraCalibration,
+    evaluate_corner_visits,
+)
 from .profiles import list_profiles, load_profile
+from .pipelines.scene_reconstruction import reconstruct_scene, export_gaussian_dataset
+from .pipelines.gaussian_splatting import train_gaussian_splats
+from .scene_viewer import export_gaussian_viewer
 
 # Preserve the original public name; the canonical name now states the pipeline's scope.
 VisionPipeline = ButtonBatteryPipeline
@@ -13,6 +21,8 @@ VisionPipeline = ButtonBatteryPipeline
 __all__ = [
     "BatteryDetector",
     "ButtonBatteryPipeline",
+    "CalibrationView",
+    "CameraCalibration",
     "CameraConfig",
     "Detection",
     "DetectorConfig",
@@ -20,6 +30,11 @@ __all__ = [
     "PlanarCalibration",
     "RTSPCamera",
     "VisionPipeline",
+    "evaluate_corner_visits",
+    "reconstruct_scene",
+    "export_gaussian_dataset",
+    "train_gaussian_splats",
+    "export_gaussian_viewer",
     "list_profiles",
     "load_profile",
 ]

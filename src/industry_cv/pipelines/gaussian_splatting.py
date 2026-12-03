@@ -1,0 +1,200 @@
+"""Explicit Brush training process with logs, failure state and artifact validation."""
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+
+import numpy as np
+
+
+def inspect_gaussian_ply(path):
+    """Require an actual Gaussian PLY, rather than accepting an ordinary point cloud."""
+    with Path(path).open("rb") as stream:
+        lines = []
+        for _ in range(256):
+            line = stream.readline(4096)
+            lines.append(line.decode("ascii", errors="strict").strip())
+            if line == b"end_header\n" or line == b"end_header\r\n":
+                break
+        else:
+            raise ValueError("PLY header missing or too long")
+        if not lines or lines[0] != "ply":
+            raise ValueError("not a PLY file")
+        count = next(
+            (int(line.split()[-1]) for line in lines if line.startswith("element vertex ")), 0
+        )
+        fields = {line.split()[-1] for line in lines if line.startswith("property ")}
+        required = {
+            "x",
+            "y",
+            "z",
+            "f_dc_0",
+            "f_dc_1",
+            "f_dc_2",
+            "opacity",
+            "scale_0",
+            "scale_1",
+            "scale_2",
+            "rot_0",
+            "rot_1",
+            "rot_2",
+            "rot_3",
+        }
+        if count <= 0 or not required <= fields:
+            raise ValueError("empty or non-Gaussian PLY")
+        properties = [line.split() for line in lines if line.startswith("property ")]
+        if "format binary_little_endian 1.0" in lines:
+            if any(len(p) != 3 or p[1] not in ("float", "float32") for p in properties):
+                raise ValueError("unsupported Gaussian vertex property type")
+            if Path(path).stat().st_size - stream.tell() < count * len(properties) * 4:
+                raise ValueError("truncated Gaussian vertex data")
+            remaining = count * len(properties)
+            while remaining:
+                values = np.fromfile(stream, dtype="<f4", count=min(remaining, 1_000_000))
+                if not len(values) or not np.isfinite(values).all():
+                    raise ValueError("nonfinite or incomplete Gaussian vertex data")
+                remaining -= len(values)
+        elif "format ascii 1.0" in lines:
+            for _ in range(count):
+                values = stream.readline().split()
+                if len(values) != len(properties):
+                    raise ValueError("truncated Gaussian vertex data")
+                if not np.isfinite(np.asarray(values, dtype=float)).all():
+                    raise ValueError("nonfinite Gaussian vertex data")
+        else:
+            raise ValueError("unsupported Gaussian PLY format")
+    return {"gaussians": count, "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest()}
+
+
+def train_gaussian_splats(
+    dataset,
+    output,
+    *,
+    executable,
+    steps=3000,
+    max_resolution=1024,
+    max_splats=500000,
+    eval_every=500,
+    eval_split_every=8,
+    timeout_s=None,
+    environment=None,
+):
+    """Train with a caller-provided Brush executable; no downloads or shell commands.
+
+    Brush selects the GPU/backend. ``environment`` can select a verified Vulkan
+    device on AMD/Intel or CPU. Held-out render metrics do not prove full coverage,
+    metric scale or robot collision geometry. New output is always required.
+    """
+    import pycolmap
+
+    for value, lower in (
+        (steps, 1),
+        (max_resolution, 64),
+        (max_splats, 1),
+        (eval_every, 1),
+        (eval_split_every, 2),
+    ):
+        if type(value) is not int or value < lower:
+            raise ValueError("invalid Gaussian training option")
+    dataset, output, executable = map(lambda p: Path(p).resolve(), (dataset, output, executable))
+    if not executable.is_file() or not os.access(executable, os.X_OK):
+        raise ValueError("Brush executable is unavailable")
+    model = pycolmap.Reconstruction(dataset / "sparse")
+    names = sorted(model.images[i].name for i in model.reg_image_ids())
+    if len(names) < max(3, eval_split_every) or model.num_points3D() == 0:
+        raise ValueError("need nonempty geometry, training views and held-out views")
+    for name in names:
+        path = Path(name)
+        if path.is_absolute() or ".." in path.parts or not (dataset / "images" / path).is_file():
+            raise ValueError("dataset references unavailable or unsafe image")
+    if (dataset / "init.ply").exists():
+        raise ValueError(
+            "warm-start initialization must be explicit; init.ply is not supported here"
+        )
+    output.mkdir(parents=True, exist_ok=False)
+    export = output / "exports"
+    period = min(eval_every, steps)
+    command = [
+        str(executable),
+        str(dataset),
+        "--total-steps",
+        str(steps),
+        "--export-every",
+        str(period),
+        "--export-path",
+        str(export),
+        "--eval-every",
+        str(period),
+        "--eval-split-every",
+        str(eval_split_every),
+        "--eval-save-to-disk",
+        "--max-resolution",
+        str(max_resolution),
+        "--max-splats",
+        str(max_splats),
+    ]
+    record = {
+        "status": "starting",
+        "command": command,
+        "steps_requested": steps,
+        "input_views": names,
+        "dataset_sha256": {
+            str(path.relative_to(dataset)): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sorted(dataset.rglob("*"))
+            if path.is_file() and path.parts[len(dataset.parts)] in ("sparse", "images", "masks")
+        },
+        "metric_scale_verified": False,
+        "coverage_verified": False,
+        "executable_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
+    }
+    path = output / "training.json"
+
+    def save():
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(record, indent=2))
+        temporary.replace(path)
+
+    save()
+    child = None
+    try:
+        with (output / "training.log").open("w") as log:
+            child = subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                env={**os.environ, **(environment or {})},
+            )
+            record.update(status="training", pid=child.pid)
+            save()
+            code = child.wait(timeout=timeout_s)
+        record["exit_code"] = code
+        if code:
+            raise RuntimeError(f"Brush exited with {code}; see training.log")
+        artifact = export / f"export_{steps:04d}.ply"
+        record["artifact"] = str(artifact.relative_to(output))
+        record.update(inspect_gaussian_ply(artifact))
+        text = (output / "training.log").read_text(errors="replace")
+        record["render_evaluations"] = [
+            {"step": int(step), "psnr": float(psnr), "ssim": float(ssim)}
+            for step, psnr, ssim in re.findall(
+                r"Eval iter (\d+): PSNR ([\d.]+), ssim ([\d.]+)", text
+            )
+        ]
+        record["status"] = "trained"
+    except BaseException as exc:
+        if child is not None and child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+        record.update(status="failed", error=str(exc))
+        raise
+    finally:
+        save()
+    return record

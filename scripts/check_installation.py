@@ -4,6 +4,7 @@ Run with the target environment's Python: python scripts/check_installation.py
 No camera/network access. Test images/config are explicit caller inputs, not library resources.
 """
 
+import argparse
 import json
 import os
 import subprocess
@@ -13,6 +14,13 @@ from pathlib import Path
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--calibration",
+        action="store_true",
+        help="also require calibration extra and initialized toolkit",
+    )
+    args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
@@ -23,6 +31,9 @@ from pathlib import Path
 import industry_cv
 from industry_cv import BatteryDetector, DetectorConfig, Frame, ButtonBatteryPipeline, VisionPipeline
 from industry_cv import load_profile
+from industry_cv import CalibrationView, CameraCalibration, evaluate_corner_visits
+from industry_cv import reconstruct_scene, export_gaussian_dataset, train_gaussian_splats
+from industry_cv import export_gaussian_viewer
 assert "site-packages" in Path(industry_cv.__file__).parts, industry_cv.__file__
 assert VisionPipeline is ButtonBatteryPipeline
 assert "roi" not in load_profile("button_battery/default")
@@ -31,6 +42,23 @@ BatteryDetector(DetectorConfig(**load_profile("button_battery/default")))
 print(industry_cv.__file__)
 """
         subprocess.run([sys.executable, "-I", "-c", verify], cwd=folder, env=env, check=True)
+        toolkit = root / "third_party/camera_calibration_toolkit"
+        if args.calibration:
+            geometry_check = """
+import sys
+from industry_cv import CameraCalibration
+pattern = {'pattern_id': 'grid_board', 'parameters': {
+    'width': 3, 'height': 2, 'marker_size': .02, 'marker_spacing': .005}}
+sequence = CameraCalibration(sys.argv[1], pattern).ordered_corners()
+assert len(sequence['corners']) == 24
+assert not sequence['motion_authorized']
+"""
+            subprocess.run(
+                [sys.executable, "-I", "-c", geometry_check, str(toolkit)],
+                cwd=folder,
+                env=env,
+                check=True,
+            )
         result = subprocess.run(
             [sys.executable, "-I", "-m", "industry_cv", "profiles"],
             cwd=folder,

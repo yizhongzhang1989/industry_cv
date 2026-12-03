@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- 新增 `CameraCalibration` / `CalibrationView`：显式调用 camera_calibration_toolkit
+  子模块完成内参、eye-in-hand、eye-to-hand 及原生报告，独立验证图不参与拟合。
+- 新增工具库原生顺序角点导出及 `evaluate_corner_visits`；不包含机器人指令或现场参数。
+- 标定依赖通过 `calibration` extra 安装；CI 初始化嵌套子模块并验证真实样例报告。
+- 新增 `reconstruct_scene`、`export_gaussian_dataset` 和 `train_gaussian_splats`：CPU SfM、
+  图像/遮罩一致去畸变及显式 Brush 训练。重建依赖通过 `reconstruction` extra 安装。
+- 新增 `export_gaussian_viewer`，使用调用方提供的查看资源生成交互页面；不隐式启动网络服务。
+
 ## 0.2.0 — 首个功能版本，未发布
 
 首次功能提交包含下列完整实现。0.1.0 仅指此前的本地开发阶段，尚未作为独立版本发布。

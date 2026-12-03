@@ -28,6 +28,7 @@ from .pipelines.camera_calibration import (
 from .profiles import list_profiles, load_profile
 from .pipelines.scene_reconstruction import reconstruct_scene, export_gaussian_dataset
 from .pipelines.gaussian_splatting import train_gaussian_splats
+from .pipelines.render_evaluation import evaluate_rendered_views
 from .scene_viewer import export_gaussian_viewer
 
 # Preserve the original public name; the canonical name now states the pipeline's scope.
@@ -61,6 +62,7 @@ __all__ = [
     "reconstruct_scene",
     "export_gaussian_dataset",
     "train_gaussian_splats",
+    "evaluate_rendered_views",
     "export_gaussian_viewer",
     "list_profiles",
     "load_profile",

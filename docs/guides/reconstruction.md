@@ -24,6 +24,28 @@ trained = train_gaussian_splats(
 print(trained["artifact"], trained["render_evaluations"])
 ```
 
+`render_evaluations` 取自 Brush 日志；日志级别未输出评估时该数组可能为空。
+可以直接比较保存的留出渲染，不依赖日志。清单必须来自事先声明的留出划分，不能只列
+成功输出的图片，否则会隐藏缺失视角。下面四个名称仅演示输入格式：
+
+```python
+from industry_cv import evaluate_rendered_views
+
+evaluation = evaluate_rendered_views(
+    "runs/new-dataset/images", "runs/new-training/exports/eval_3000",
+    ["view000.png", "view008.png", "view016.png", "view024.png"],
+    masks="runs/new-dataset/masks",
+)
+print(evaluation["status"], evaluation["aggregate"], evaluation["views"])
+```
+
+每个期望视角都保留，缺图、尺寸不一致、无有效区域或非法遮罩会使结果为 `incomplete`。
+输入需为相同像素网格的 8 位 RGB，遮罩为同名 0/255 灰度图；不隐式缩放或按残差删点。
+PSNR 汇总所有有效像素的均方误差，SSIM 仅使用完全位于有效区内的 11×11 高斯窗口。
+精确相同图像的 `psnr_db` 为 null、`perfect_match` 为 true，便于保存为标准 JSON。
+这与 Brush 自身的指标定义可能不同，只在相同输入、遮罩和定义下比较。接口不写文件，
+调用方可将结果保存到自己的运行目录；它不证明留出划分独立、场景覆盖或几何精度。
+
 上例的 3000 步用于初步预览，不是质量通过条件。可显式设置 `refine_every`，按数据集
 视图数量和实际留出渲染调整加密频率；未设置时沿用 Brush 默认值。更频繁加密会增加
 点数、内存和计算量，比较时应保存原模型、相同留出视图及训练参数。

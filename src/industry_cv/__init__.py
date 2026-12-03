@@ -5,6 +5,19 @@ from .acquisition.usb import USBCamera, USBCameraConfig
 from .core.frame import Frame
 from .detectors.button_battery import BatteryDetector, Detection, DetectorConfig
 from .geometry.planar import PlanarCalibration
+from .geometry.contact_geometry import (
+    plane_from_board_pose,
+    contact_axis_target,
+    fit_spring_contact_tip,
+    assess_spring_contact_tip,
+)
+from .geometry.board_observation import (
+    estimate_board_pose,
+    filter_board_observation,
+    bounded_camera_correction,
+    pose_scatter,
+)
+from .geometry.patch_tracking import track_patch_translation
 from .pipelines.button_battery import ButtonBatteryPipeline
 from .pipelines.camera_calibration import (
     CalibrationView,
@@ -21,6 +34,15 @@ from .scene_viewer import export_gaussian_viewer
 VisionPipeline = ButtonBatteryPipeline
 
 __all__ = [
+    "estimate_board_pose",
+    "filter_board_observation",
+    "bounded_camera_correction",
+    "pose_scatter",
+    "track_patch_translation",
+    "plane_from_board_pose",
+    "contact_axis_target",
+    "fit_spring_contact_tip",
+    "assess_spring_contact_tip",
     "BatteryDetector",
     "ButtonBatteryPipeline",
     "CalibrationView",

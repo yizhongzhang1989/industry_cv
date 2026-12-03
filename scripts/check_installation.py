@@ -34,6 +34,9 @@ from industry_cv import load_profile
 from industry_cv import CalibrationView, CameraCalibration, evaluate_corner_visits
 from industry_cv import reconstruct_scene, export_gaussian_dataset, train_gaussian_splats
 from industry_cv import export_gaussian_viewer
+from industry_cv import estimate_board_pose, filter_board_observation, bounded_camera_correction
+from industry_cv import track_patch_translation, pose_scatter, plane_from_board_pose
+from industry_cv import contact_axis_target, fit_spring_contact_tip, assess_spring_contact_tip
 from industry_cv import USBCamera, USBCameraConfig, restore_calibration_report
 assert callable(restore_calibration_report)
 assert hasattr(CameraCalibration, "observe")

@@ -57,3 +57,5 @@ restore_calibration_report(
 共用这一接口，序号基于工具库顺序，不按图像位置重新排序。
 `evaluate_corner_visits()` 比较同一坐标系中的独立实测 TCP 点，保留遗漏、失败和乱序访问。
 生成几何点不授权运动：控制权、工具变换、接触检测、可达性、运动停止和恢复由上层负责。
+
+板位姿、遮挡过滤、相机修正和弹性接触模型见[角点与接触测量](../../docs/guides/corner-metrology.md)。

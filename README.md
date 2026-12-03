@@ -2,7 +2,7 @@
 
 面向多个工业现场长期复用的机器视觉工具库。提供 Python API、JSON/JSONL 命令行接口、AI 技能和现场知识；通过 Python 包或 Git 子模块引入现场总仓库。机器人运动、设备互锁和整体流程由上层项目组织。
 
-当前可用能力：RTSP 采集、纽扣电池检测与稳定跟踪、平面标定及尺寸估计。LR41 是第一个已验证案例，核心检测支持均匀光和侧光；[案例记录](knowledge/cases/2026-11-26-button-battery/README.md)保存适用条件、失败样例及实测结果。
+当前可用能力：RTSP / USB 采集、纽扣电池检测与稳定跟踪、平面标定及尺寸估计。LR41 是第一个已验证案例，核心检测支持均匀光和侧光；[案例记录](knowledge/cases/2026-11-26-button-battery/README.md)保存适用条件、失败样例及实测结果。
 
 `dev` 新增两组跨项目能力：
 
@@ -39,6 +39,11 @@ detections = detector.detect(bgr_image)  # uint8 BGR / 灰度图
 ```
 
 顶层 API 还提供 `Frame`、`CameraConfig`、`RTSPCamera`、`PlanarCalibration`、`ButtonBatteryPipeline`。旧名 `VisionPipeline` 保留为兼容别名。跨语言项目可以消费 `industry-cv stream` 输出的 JSONL，见[接入与协议](docs/guides/integration.md)。
+
+USB/V4L2 使用 `with USBCamera(USBCameraConfig(device=0)) as camera: ...`，
+再调用 `camera.read(max_age_s=0.5)` 获取同一种 `Frame`。构造不打开设备；捕获在独立
+进程中执行，退出时释放设备或终止阻塞进程。设备路径与可选分辨率、帧率由调用方提供；
+默认不改变曝光或对焦。时间戳是主机接收时间，不等于硬件曝光时刻。
 
 ## 仓库导航
 

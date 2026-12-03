@@ -1,6 +1,7 @@
 """Stable public API for reusable industrial vision; no robot orchestration."""
 
 from .acquisition.rtsp import CameraConfig, RTSPCamera
+from .acquisition.usb import USBCamera, USBCameraConfig
 from .core.frame import Frame
 from .detectors.button_battery import BatteryDetector, Detection, DetectorConfig
 from .geometry.planar import PlanarCalibration
@@ -9,6 +10,7 @@ from .pipelines.camera_calibration import (
     CalibrationView,
     CameraCalibration,
     evaluate_corner_visits,
+    restore_calibration_report,
 )
 from .profiles import list_profiles, load_profile
 from .pipelines.scene_reconstruction import reconstruct_scene, export_gaussian_dataset
@@ -29,8 +31,11 @@ __all__ = [
     "Frame",
     "PlanarCalibration",
     "RTSPCamera",
+    "USBCamera",
+    "USBCameraConfig",
     "VisionPipeline",
     "evaluate_corner_visits",
+    "restore_calibration_report",
     "reconstruct_scene",
     "export_gaussian_dataset",
     "train_gaussian_splats",

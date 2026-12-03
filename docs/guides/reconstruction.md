@@ -24,6 +24,10 @@ trained = train_gaussian_splats(
 print(trained["artifact"], trained["render_evaluations"])
 ```
 
+上例的 3000 步用于初步预览，不是质量通过条件。可显式设置 `refine_every`，按数据集
+视图数量和实际留出渲染调整加密频率；未设置时沿用 Brush 默认值。更频繁加密会增加
+点数、内存和计算量，比较时应保存原模型、相同留出视图及训练参数。
+
 `export_gaussian_viewer(model, new_directory, assets=..., eye=..., target=..., up=...)`
 可以导出可交互的本地三维页面。`assets` 由调用方提供 Three.js 的 `three.module.js` 与
 GaussianSplats3D 的 `gaussian-splats-3d.module.js`；库不下载或启动服务。相机参数使用

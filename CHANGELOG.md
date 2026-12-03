@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- 新增 `USBCamera` / `USBCameraConfig`：显式打开 USB/V4L2 相机，采集进程隔离，
+  主机接收时间与过期帧检查；默认不写入曝光或对焦设置。
+- `CameraCalibration.observe` 为部分板观测保留完整角点序号；`run` 保存可重放的
+  输入清单和原生 JSON 路径。`restore_calibration_report` 从保存状态直接生成原生报告，
+  校验状态往返及原图身份，不重新拟合。
 - 新增 `CameraCalibration` / `CalibrationView`：显式调用 camera_calibration_toolkit
   子模块完成内参、eye-in-hand、eye-to-hand 及原生报告，独立验证图不参与拟合。
 - 新增工具库原生顺序角点导出及 `evaluate_corner_visits`；不包含机器人指令或现场参数。
@@ -9,6 +14,8 @@
 - 新增 `reconstruct_scene`、`export_gaussian_dataset` 和 `train_gaussian_splats`：CPU SfM、
   图像/遮罩一致去畸变及显式 Brush 训练。重建依赖通过 `reconstruction` extra 安装。
 - 新增 `export_gaussian_viewer`，使用调用方提供的查看资源生成交互页面；不隐式启动网络服务。
+- 训练可显式传入 `refine_every` 调整加密频率，未指定时沿用 Brush 默认值；
+  标定工作流记录 Python、OpenCV、NumPy 和 SciPy 版本供跨环境重算对照。
 
 ## 0.2.0 — 首个功能版本，未发布
 

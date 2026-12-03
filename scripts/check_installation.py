@@ -34,6 +34,11 @@ from industry_cv import load_profile
 from industry_cv import CalibrationView, CameraCalibration, evaluate_corner_visits
 from industry_cv import reconstruct_scene, export_gaussian_dataset, train_gaussian_splats
 from industry_cv import export_gaussian_viewer
+from industry_cv import USBCamera, USBCameraConfig, restore_calibration_report
+assert callable(restore_calibration_report)
+assert hasattr(CameraCalibration, "observe")
+camera = USBCamera(USBCameraConfig(0))
+camera.close()  # Construction/closing an unopened source must not open a device.
 assert "site-packages" in Path(industry_cv.__file__).parts, industry_cv.__file__
 assert VisionPipeline is ButtonBatteryPipeline
 assert "roi" not in load_profile("button_battery/default")

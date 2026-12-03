@@ -4,7 +4,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from industry_cv import CalibrationView, CameraCalibration, evaluate_corner_visits
+from industry_cv import (
+    CalibrationView,
+    CameraCalibration,
+    evaluate_corner_visits,
+    restore_calibration_report,
+)
 from industry_cv.pipelines.camera_calibration import rigid_transform
 
 TOOLKIT = Path(__file__).resolve().parents[2] / "third_party/camera_calibration_toolkit"
@@ -46,6 +51,19 @@ def test_grid_reverse_is_delegated_to_toolkit():
     reverse = workflow("grid_board", reverse_x=True).ordered_corners()
     assert len(reverse["corners"]) == 24
     assert normal["corners"][0]["point_m"] != reverse["corners"][0]["point_m"]
+
+
+@pytest.mark.parametrize("kind", ["standard_chessboard", "charuco_board", "grid_board"])
+def test_observation_preserves_native_identity_for_a_partial_reordered_view(monkeypatch, kind):
+    model = workflow(kind)
+    points = model.pattern.generate_object_points().reshape(-1, 3)
+    indices = [5, 0, 3]
+    monkeypatch.setattr(
+        model, "detect", lambda _: (points[indices], np.array([[10, 20], [30, 40], [50, 60]]))
+    )
+    observation = model.observe(np.zeros((100, 200, 3), np.uint8))
+    assert observation["corner_indices"] == indices
+    assert observation["count"] == 3 and observation["image_size"] == [200, 100]
 
 
 @pytest.mark.parametrize("matrix", [np.zeros((4, 4)), np.diag([-1, 1, 1, 1]), np.eye(3)])
@@ -129,3 +147,22 @@ def test_native_sample_fit_and_validation_reports(tmp_path):
     for label, page in result["reports"].items():
         assert (tmp_path / "result" / page["html"]).is_file()
         assert list((tmp_path / "result" / label / "reprojection").glob("*.jpg"))
+        snapshot = tmp_path / "result" / page["json"]
+        before = snapshot.read_bytes()
+        mode = "intrinsic" if label == "intrinsics" else "eye_in_hand"
+        restored = restore_calibration_report(
+            TOOLKIT, snapshot, tmp_path / ("restored-" + label), mode=mode
+        )
+        assert snapshot.read_bytes() == before
+        assert (tmp_path / ("restored-" + label) / restored["html"]).is_file()
+        original = json.loads(before)
+        after = json.loads((tmp_path / ("restored-" + label) / restored["json"]).read_text())
+        np.testing.assert_allclose(after["camera_matrix"], original["camera_matrix"], rtol=1e-6)
+        assert len(after["image_points"]) == len(original["image_points"])
+        with pytest.raises(FileExistsError):
+            restore_calibration_report(
+                TOOLKIT, snapshot, tmp_path / ("restored-" + label), mode=mode
+            )
+    inputs = json.loads((tmp_path / "result/input.json").read_text())
+    assert inputs["views"][-1]["id"] == views[-1].identity
+    assert inputs["views"][-1]["end_to_base"] == views[-1].end_to_base

@@ -22,7 +22,12 @@ def main():
         for row in manifest["views"]
     ]
     workflow = CameraCalibration(args.toolkit_root, manifest["pattern"])
-    result = workflow.run(views, args.output, mode=manifest["mode"])
+    result = workflow.run(
+        views,
+        args.output,
+        mode=manifest["mode"],
+        minimum_fit_views=manifest.get("minimum_fit_views", 10),
+    )
     print(json.dumps({"status": result["status"], "reports": result["reports"]}, indent=2))
 
 

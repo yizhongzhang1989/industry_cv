@@ -79,6 +79,7 @@ def train_gaussian_splats(
     max_splats=500000,
     eval_every=500,
     eval_split_every=8,
+    refine_every=None,
     timeout_s=None,
     environment=None,
 ):
@@ -99,6 +100,8 @@ def train_gaussian_splats(
     ):
         if type(value) is not int or value < lower:
             raise ValueError("invalid Gaussian training option")
+    if refine_every is not None and (type(refine_every) is not int or refine_every < 1):
+        raise ValueError("refine_every must be a positive integer or None")
     dataset, output, executable = map(lambda p: Path(p).resolve(), (dataset, output, executable))
     if not executable.is_file() or not os.access(executable, os.X_OK):
         raise ValueError("Brush executable is unavailable")
@@ -136,6 +139,8 @@ def train_gaussian_splats(
         "--max-splats",
         str(max_splats),
     ]
+    if refine_every is not None:
+        command.extend(["--refine-every", str(refine_every)])
     record = {
         "status": "starting",
         "command": command,

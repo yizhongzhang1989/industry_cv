@@ -68,8 +68,15 @@ GaussianSplats3D 的 `gaussian-splats-3d.module.js`；库不下载或启动服�
 
 训练输出包含 `training.json`、完整日志、Gaussian PLY 和 Brush 留出渲染。进程退出零
 且存在有效 Gaussian 属性及完整顶点数据时才记为 `trained`。超时/中断会结束本次拥有的
-子进程并保留失败状态；不根据旧 PID 或日志自动恢复。当前接口从稀疏点开始训练，
-显式拒绝可能被 Brush 隐式加载的 `init.ply`。
+子进程并保留失败状态；不根据旧 PID 或日志自动恢复。默认从稀疏点开始训练。
+可显式传入 `initial_gaussians="previous/exports/export_500.ply"`、非空 JSON 对象
+`initialization_provenance={"source_run": "previous/training.json"}` 与 `start_step=500`，
+以经过校验的旧 Gaussian 参数开始新训练。`steps=800` 表示执行索引 500–799 的
+300 次更新；`start_step` 必须为 `[0, steps)` 内的整数，非零时必须提供初值。
+这是带调度偏移的新优化过程，不恢复优化器或随机状态，不保证与连续训练等价。
+调用方负责核对旧模型的坐标、图像来源和留出划分；接口不会自动证明它们一致。
+初值复制为本次 `brush-input/init.ply`，保存源路径、字节哈希、Gaussian 数量及来源声明，
+不改动原模型。数据集根目录已有 `init.ply` 时仍拒绝，避免产生隐式或歧义的初值选择。
 
 训练前在输出目录的 `brush-input/` 复制一个只含当前模型的输入集，按原始名称排序，
 改用唯一的平铺 `view000000.png` 等名称。Brush 0.3 的遮罩搜索及留出图保存不保留

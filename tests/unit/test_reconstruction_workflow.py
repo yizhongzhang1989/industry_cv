@@ -252,3 +252,108 @@ def test_unmasked_jpeg_mapping_names_png_render(tmp_path):
         assert row["renderer"].endswith(".jpg")
         assert row["render"] == row["renderer"].removesuffix(".jpg") + ".png"
         assert "masks_sha256" not in row
+
+
+def gaussian_seed(path):
+    fields = (
+        "x y z f_dc_0 f_dc_1 f_dc_2 opacity scale_0 scale_1 scale_2 rot_0 rot_1 rot_2 rot_3".split()
+    )
+    path.write_text(
+        "ply\nformat ascii 1.0\nelement vertex 1\n"
+        + "".join(f"property float {field}\n" for field in fields)
+        + "end_header\n0 0 2 0 0 0 0 -5 -5 -5 1 0 0 0\n"
+    )
+    return path
+
+
+def test_explicit_gaussian_seed_is_copied_with_identity_and_fresh_optimizer(tmp_path, monkeypatch):
+    import hashlib
+    from pathlib import Path
+
+    model, images, _ = small_model(tmp_path)
+    dataset = tmp_path / "dataset"
+    export_gaussian_dataset(model, images, dataset)
+    seed = gaussian_seed(tmp_path / "previous.ply")
+    original = seed.read_bytes()
+    executable = tmp_path / "trainer"
+    executable.write_text("#!/bin/sh\nexit 0\n")
+    executable.chmod(0o755)
+
+    class SeededTrainer:
+        pid = 123
+
+        def __init__(self, command, **kwargs):
+            assert command[command.index("--start-iter") + 1] == "500"
+            assert command[command.index("--total-steps") + 1] == "800"
+            staged = Path(command[1]) / "init.ply"
+            assert staged.read_bytes() == original
+            assert staged.resolve() != seed.resolve()
+            export = Path(command[command.index("--export-path") + 1])
+            export.mkdir()
+            (export / "export_800.ply").write_bytes(staged.read_bytes())
+
+        def wait(self, timeout=None):
+            return 0
+
+        def poll(self):
+            return 0
+
+    monkeypatch.setattr("industry_cv.pipelines.gaussian_splatting.subprocess.Popen", SeededTrainer)
+    record = train_gaussian_splats(
+        dataset,
+        tmp_path / "run",
+        executable=executable,
+        steps=800,
+        start_step=500,
+        eval_split_every=2,
+        initial_gaussians=seed,
+        initialization_provenance={"previous_run": "caller-reviewed-record"},
+    )
+    assert seed.read_bytes() == original and not (dataset / "init.ply").exists()
+    assert record["status"] == "trained" and record["updates_requested"] == 300
+    init = record["initialization"]
+    assert init["sha256"] == hashlib.sha256(original).hexdigest()
+    assert init["gaussians"] == 1 and not init["optimizer_state_restored"]
+    assert not init["random_state_restored"]
+    assert init["provenance"] == {"previous_run": "caller-reviewed-record"}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["negative", "end", "boolean", "no-seed", "no-provenance", "nan", "plain-ply", "implicit"],
+)
+def test_invalid_gaussian_initialization_never_starts_training(tmp_path, monkeypatch, bad):
+    model, images, _ = small_model(tmp_path)
+    dataset = tmp_path / "dataset"
+    export_gaussian_dataset(model, images, dataset)
+    seed = gaussian_seed(tmp_path / "previous.ply")
+    executable = tmp_path / "trainer"
+    executable.write_text("#!/bin/sh\nexit 0\n")
+    executable.chmod(0o755)
+    options = dict(
+        initial_gaussians=seed, start_step=1, initialization_provenance={"source": "test"}
+    )
+    if bad in {"negative", "end", "boolean"}:
+        options["start_step"] = {"negative": -1, "end": 2, "boolean": True}[bad]
+    elif bad == "no-seed":
+        options["initial_gaussians"] = None
+    elif bad == "no-provenance":
+        options["initialization_provenance"] = {}
+    elif bad == "nan":
+        options["initialization_provenance"] = {"source": float("nan")}
+    elif bad == "plain-ply":
+        seed.write_text(
+            "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nend_header\n0\n"
+        )
+    elif bad == "implicit":
+        (dataset / "init.ply").write_bytes(seed.read_bytes())
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid initialization started training")
+
+    monkeypatch.setattr("industry_cv.pipelines.gaussian_splatting.subprocess.Popen", forbidden)
+    with pytest.raises(ValueError):
+        train_gaussian_splats(
+            dataset, tmp_path / "run", executable=executable, steps=2, eval_split_every=2, **options
+        )
+    assert not (tmp_path / "run").exists()

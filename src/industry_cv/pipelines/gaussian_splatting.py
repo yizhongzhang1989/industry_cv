@@ -122,12 +122,19 @@ def train_gaussian_splats(
     refine_every=None,
     timeout_s=None,
     environment=None,
+    initial_gaussians=None,
+    start_step=0,
+    initialization_provenance=None,
 ):
     """Train with a caller-provided Brush executable; no downloads or shell commands.
 
     Brush selects the GPU/backend. ``environment`` can select a verified Vulkan
     device on AMD/Intel or CPU. Held-out render metrics do not prove full coverage,
     metric scale or robot collision geometry. New output is always required.
+    ``initial_gaussians`` explicitly seeds from a validated Gaussian PLY with
+    caller-supplied provenance. ``start_step`` offsets the schedule and ``steps``
+    is its exclusive end, not a count of additional updates. Optimizer and random
+    state are new; this is not an exact continuation of the original training.
     """
     import pycolmap
 
@@ -142,6 +149,29 @@ def train_gaussian_splats(
             raise ValueError("invalid Gaussian training option")
     if refine_every is not None and (type(refine_every) is not int or refine_every < 1):
         raise ValueError("refine_every must be a positive integer or None")
+    if type(start_step) is not int or not 0 <= start_step < steps:
+        raise ValueError("start_step must be an integer within [0, steps)")
+    initialization = None
+    initial_data = None
+    if initial_gaussians is None:
+        if start_step or initialization_provenance is not None:
+            raise ValueError("initial_gaussians required for schedule offset or provenance")
+    else:
+        if not isinstance(initialization_provenance, dict) or not initialization_provenance:
+            raise ValueError("initialization_provenance must be a nonempty JSON object")
+        provenance = json.loads(json.dumps(initialization_provenance, allow_nan=False))
+        initial_path = Path(initial_gaussians).resolve()
+        initialization = inspect_gaussian_ply(initial_path)
+        initial_data = initial_path.read_bytes()
+        if hashlib.sha256(initial_data).hexdigest() != initialization["sha256"]:
+            raise ValueError("initial Gaussian PLY changed during validation")
+        initialization.update(
+            source=str(initial_path),
+            staged="brush-input/init.ply",
+            provenance=provenance,
+            optimizer_state_restored=False,
+            random_state_restored=False,
+        )
     dataset, output, executable = map(lambda p: Path(p).resolve(), (dataset, output, executable))
     if not executable.is_file() or not os.access(executable, os.X_OK):
         raise ValueError("Brush executable is unavailable")
@@ -156,9 +186,7 @@ def train_gaussian_splats(
         if path.is_absolute() or ".." in path.parts or not (dataset / "images" / path).is_file():
             raise ValueError("dataset references unavailable or unsafe image")
     if (dataset / "init.ply").exists():
-        raise ValueError(
-            "warm-start initialization must be explicit; init.ply is not supported here"
-        )
+        raise ValueError("dataset init.ply is ambiguous; pass initial_gaussians separately")
     output.mkdir(parents=True, exist_ok=False)
     renderer_dataset = output / "brush-input"
     export = output / "exports"
@@ -184,10 +212,15 @@ def train_gaussian_splats(
     ]
     if refine_every is not None:
         command.extend(["--refine-every", str(refine_every)])
+    if start_step:
+        command.extend(["--start-iter", str(start_step)])
     record = {
         "status": "starting",
         "command": command,
         "steps_requested": steps,
+        "start_step": start_step,
+        "updates_requested": steps - start_step,
+        "initialization": initialization,
         "input_views": names,
         "renderer_dataset": "brush-input",
         "dataset_sha256": {
@@ -212,6 +245,8 @@ def train_gaussian_splats(
         record["renderer_views"] = _stage_brush_dataset(
             dataset, renderer_dataset, model, names, eval_split_every
         )
+        if initial_data is not None:
+            (renderer_dataset / "init.ply").write_bytes(initial_data)
         save()
         with (output / "training.log").open("w") as log:
             child = subprocess.Popen(

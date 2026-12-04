@@ -24,7 +24,12 @@ def _stage_brush_dataset(dataset, destination, model, names, eval_split_every):
         image = images[name]
         camera = model.cameras[image.camera_id]
         flat = f"view{index:06d}{Path(name).suffix.lower()}"
-        row = {"source": name, "renderer": flat, "split": "train"}
+        row = {
+            "source": name,
+            "renderer": flat,
+            "render": f"view{index:06d}.png",
+            "split": "train",
+        }
         if index % eval_split_every == 0:
             row["split"] = "evaluation"
         for folder in ("images", "masks") if masked else ("images",):

@@ -26,15 +26,15 @@ print(trained["artifact"], trained["render_evaluations"])
 
 `render_evaluations` 取自 Brush 日志；日志级别未输出评估时该数组可能为空。
 可以直接比较保存的留出渲染，不依赖日志。清单必须来自事先声明的留出划分，不能只列
-成功输出的图片，否则会隐藏缺失视角。下面四个名称仅演示输入格式：
+成功输出的图片，否则会隐藏缺失视角。沿用上例的 PNG/遮罩导出和相同分辨率：
 
 ```python
 from industry_cv import evaluate_rendered_views
 
 evaluation = evaluate_rendered_views(
-    "runs/new-dataset/images", "runs/new-training/exports/eval_3000",
-    ["view000.png", "view008.png", "view016.png", "view024.png"],
-    masks="runs/new-dataset/masks",
+    "runs/new-training/brush-input/images", "runs/new-training/exports/eval_3000",
+    [r["renderer"] for r in trained["renderer_views"] if r["split"] == "evaluation"],
+    masks="runs/new-training/brush-input/masks",
 )
 print(evaluation["status"], evaluation["aggregate"], evaluation["views"])
 ```
@@ -76,7 +76,9 @@ GaussianSplats3D 的 `gaussian-splats-3d.module.js`；库不下载或启动服�
 多相机子目录，直接使用同名 `camera-a/frame.png`、`camera-b/frame.png` 会漏掉遮罩
 或覆盖渲染文件。适配保留像素、相机、点和顺序，不改动原数据集；遮罩目录存在时
 要求每个视图都有同尺寸的二值灰度遮罩。`training.json.renderer_views` 逐项记录
-`source`、`renderer`、`split`（train/evaluation）和图片/遮罩 SHA256。
+`source`、`renderer`、`render`、`split`（train/evaluation）和图片/遮罩 SHA256。
+`render` 始终使用 PNG 扩展名；若原输入为无遮罩 JPEG，评估前须显式将参考图解码保存
+为对应 `render` 名称的 PNG，不要将 JPEG 编码字节直接改名作为 PNG。
 评估时以此映射选择 `brush-input/images` 与 `brush-input/masks` 中的原图和
 `exports/eval_STEP` 中的对应渲染；若训练缩放了图像，先显式保存同网格的评估输入。
 

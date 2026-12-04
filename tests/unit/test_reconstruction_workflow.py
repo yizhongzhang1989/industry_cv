@@ -154,6 +154,7 @@ def test_training_flattens_nested_names_and_preserves_geometry_and_masks(tmp_pat
     ]
     for row in record["renderer_views"]:
         assert "/" not in row["renderer"]
+        assert row["render"] == row["renderer"]  # This exported masked input uses PNG.
         for folder in ("images", "masks"):
             data = (dataset / folder / row["source"]).read_bytes()
             assert (staged / folder / row["renderer"]).read_bytes() == data
@@ -190,3 +191,21 @@ def test_invalid_training_mask_fails_before_process_start(tmp_path, bad):
     record = json.loads((tmp_path / "run/training.json").read_text())
     assert record["status"] == "failed"
     assert "pid" not in record and "exit_code" not in record
+
+
+def test_unmasked_jpeg_mapping_names_png_render(tmp_path):
+    model, images, _ = small_model(tmp_path, suffix="jpg")
+    dataset = tmp_path / "dataset"
+    export_gaussian_dataset(model, images, dataset)
+    executable = tmp_path / "trainer"
+    executable.write_text("#!/bin/sh\nexit 7\n")
+    executable.chmod(0o755)
+    with pytest.raises(RuntimeError, match="exited with 7"):
+        train_gaussian_splats(
+            dataset, tmp_path / "run", executable=executable, steps=2, eval_split_every=2
+        )
+    record = json.loads((tmp_path / "run/training.json").read_text())
+    for row in record["renderer_views"]:
+        assert row["renderer"].endswith(".jpg")
+        assert row["render"] == row["renderer"].removesuffix(".jpg") + ".png"
+        assert "masks_sha256" not in row

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 新增 `export_known_scene`：校验外部相机/标志点对应并导出可供 Gaussian 训练使用的
+  COLMAP 初值，记录来源/误差/输入哈希；不将所提供几何冒充 SfM 或标定验收。
+
 - 新增 `CameraCalibration.observe_marker_centers`：沿用原生网格角点身份，返回完整标记的
   板坐标中心及原图透视中心；排除部分/退化四边形，不授权机器人运动或声称物理接触。
 

@@ -33,7 +33,8 @@ from industry_cv import BatteryDetector, DetectorConfig, Frame, ButtonBatteryPip
 from industry_cv import load_profile
 from industry_cv import CalibrationView, CameraCalibration, evaluate_corner_visits
 from industry_cv import reconstruct_scene, export_gaussian_dataset, train_gaussian_splats
-from industry_cv import export_gaussian_viewer
+from industry_cv import export_gaussian_viewer, export_known_scene
+assert callable(export_known_scene)
 from industry_cv import evaluate_rendered_views
 assert callable(evaluate_rendered_views)
 from industry_cv import estimate_board_pose, filter_board_observation, bounded_camera_correction
@@ -42,6 +43,7 @@ from industry_cv import contact_axis_target, fit_spring_contact_tip, assess_spri
 from industry_cv import USBCamera, USBCameraConfig, restore_calibration_report
 assert callable(restore_calibration_report)
 assert hasattr(CameraCalibration, "observe")
+assert hasattr(CameraCalibration, "observe_marker_centers")
 camera = USBCamera(USBCameraConfig(0))
 camera.close()  # Construction/closing an unopened source must not open a device.
 assert "site-packages" in Path(industry_cv.__file__).parts, industry_cv.__file__

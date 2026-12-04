@@ -27,6 +27,7 @@ from .pipelines.camera_calibration import (
 )
 from .profiles import list_profiles, load_profile
 from .pipelines.scene_reconstruction import reconstruct_scene, export_gaussian_dataset
+from .pipelines.known_scene import export_known_scene
 from .pipelines.gaussian_splatting import train_gaussian_splats
 from .pipelines.render_evaluation import evaluate_rendered_views
 from .scene_viewer import export_gaussian_viewer
@@ -60,6 +61,7 @@ __all__ = [
     "evaluate_corner_visits",
     "restore_calibration_report",
     "reconstruct_scene",
+    "export_known_scene",
     "export_gaussian_dataset",
     "train_gaussian_splats",
     "evaluate_rendered_views",

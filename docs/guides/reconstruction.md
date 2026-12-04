@@ -73,3 +73,25 @@ GaussianSplats3D 的 `gaussian-splats-3d.module.js`；库不下载或启动服�
 
 留出渲染验证训练外图像的颜色预测；SfM 使用了全部图像，因此这不是完全独立的几何
 验证。库不自动接受模型覆盖、公制尺度或机器人碰撞精度，现场须另行评估。
+
+## 已有相机/标志点观测作为初值
+
+`export_known_scene(images, new_model_directory, views, landmarks, provenance=...,
+max_error_px=2.0)` 可将外部提供的相机与标志点保存为 COLMAP 模型，再使用同一个
+`export_gaussian_dataset()` 和训练入口。它不运行 SfM、不三角化，也不将输入标定自动验收。
+适用于已经完成多相机标定的现场，或明确标为候选的重建初值试验。
+
+每个 view 提供 `name`（图像目录内的相对路径）、`image_size`、`camera_model` 和
+`camera_params`（COLMAP 定义）、`world_to_camera`（4×4 刚体矩阵），以及
+`observations`（`landmark_id` 字符串和 `pixel` 二维像素列表）。`landmarks` 将同一
+身份映射到三维位置，长度单位为 m。像素和相机参数使用 COLMAP 的像素中心约定；
+OpenCV 整数中心输入需同时给像素和主点加 0.5，不能只变换其中之一。
+
+输入至少含三幅不同图像，每视图至少四个唯一已知点，点必须位于图像和相机前方。
+全部对应点须满足调用方事前给定的重投影上限，不按残差删点。共享至少两个视图的点
+进入模型，其余身份写入排除清单。图像哈希、完整输入、来源和误差保存到
+`known-scene.json`；拒绝重复图像、不安全路径、错误尺寸和无效几何，输出目录不能复用。
+
+报告始终保留 `metric_scale_verified=false`、`camera_calibration_accepted=false` 和
+`robot_collision_geometry_accepted=false`。使用已知板坐标初值不等于扫描得到离面深度，
+视图渲染指标不证明输入标定正确；机器人仿真还需要独立的尺度、碰撞体和工具验收。

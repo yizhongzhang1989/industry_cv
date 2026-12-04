@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- RTSP 默认使用单线程解码及 FFmpeg `nobuffer` / `low_delay`，避免多核机器的
+  帧线程队列造成可见延时；新增 `CameraConfig.decoder_threads`（默认 1，1–64），
+  打开流时核对实际线程数。ROS 同名参数需重启生效，原分辨率与接收时间语义不变。
+
+- 新增可选 `industry_cv_ros` 包，提供 `camera_node_rtsp`、`camera_node_usb` 独立节点，
+  共用采集生命周期、原图/压缩图发布、健康、快照与 Web 预览；核心导入仍不依赖 ROS。
+  统一参数入口使用工具库 `robot_runtime_common`，Redis 参数保存显式启用。
+  默认图像 QoS 为 best effort/depth 1，HTTP 默认关闭；旧服务名可显式 remap，
+  RTSP 凭据改由环境提供。完整接口与参考实现差异见 `ros2/industry_cv_ros/README.md`。
+
 - 新增 `evaluate_rendered_views`：显式视图清单、输入哈希、遮罩 PSNR/SSIM 与失败保留，
   不依赖训练日志的级别；颜色预测指标不自动接受几何或物理尺度。
 - 新增通用板观测过滤、PnP 位姿、位姿散布、带显式限幅的刚体修正、局部图像平移、

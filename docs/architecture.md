@@ -6,13 +6,14 @@
 industry_cv/
 ├── src/industry_cv/
 │   ├── core/          # Frame 等共享数据契约
-│   ├── acquisition/   # 相机/视频输入，目前为 RTSP
+│   ├── acquisition/   # RTSP、USB 输入
 │   ├── detectors/     # 图像到目标，目前为纽扣电池
 │   ├── geometry/      # 平面投影、标定与尺寸估计
 │   ├── pipelines/     # 领域视觉管线：检测、稳定跟踪、定位
 │   ├── profiles/      # 随安装包发布的通用预设与物料规格
 │   ├── cli/           # 命令行输入/输出适配
 │   └── visualization.py
+├── ros2/industry_cv_ros/     # 可选通用相机节点，薄入口 + 共享生命周期/发布/Web
 ├── examples/button_battery/  # LR41 演示、场景 ROI、上层消费示例
 ├── skills/                  # AI 操作入口，链接本库能力
 ├── knowledge/cases/         # 现场学习与证据，按案例归档
@@ -62,3 +63,16 @@ flowchart LR
 - **版本固定**：总仓库提交子模块指针，发布依赖固定版本；升级前用自己的现场样例与标定验收。
 
 新增能力和版本管理见 [CONTRIBUTING](../CONTRIBUTING.md)，本次迁移见 [CHANGELOG](../CHANGELOG.md)。
+
+## 可选 ROS 相机适配
+
+`industry_cv_ros` 是独立安装/构建的 ROS 包，依赖视觉核心与工具库的通用配置/状态包，
+不依赖工位仓库。`camera_node_rtsp`、`camera_node_usb` 只选择 source/specs；公共节点
+统一处理图像、健康、服务和预览，`CameraSession` 独占设备、缓存新鲜 `Frame` 并执行
+停止/重启。未来相机类型扩展 source factory，不复制节点主体。
+
+工位负责环境文件、设备目录声明、namespace/topic 映射和 launch 编排。相机参数及
+可选参数持久化遵循 `robot_runtime_common` / `robot_status_redis` 的统一契约。Web 页面
+仍作为视觉核心 `profiles/ros` 的打包资源读取，安装后不依赖 checkout 路径。
+核心顶层 API 不导入 ROS。接口、兼容差异和运行方法见
+[相机节点](../ros2/industry_cv_ros/README.md)。

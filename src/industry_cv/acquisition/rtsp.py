@@ -1,4 +1,4 @@
-"""Latest-frame RTSP reader using OpenCV's FFmpeg backend over TCP.
+"""Low-latency, latest-frame RTSP reader using OpenCV/FFmpeg over TCP.
 
 One worker continuously drains the stream. Timestamps are host decode receipt
 (times of exposure are unavailable from this camera interface).
@@ -26,6 +26,7 @@ class CameraConfig:
     open_timeout_ms: int = 5000
     read_timeout_ms: int = 3000
     reconnect_delay_s: float = 0.5
+    decoder_threads: int = 1
 
     def __post_init__(self):
         if not self.host or any(c in self.host for c in "/@?#"):
@@ -36,6 +37,10 @@ class CameraConfig:
             raise ValueError("Timeouts must be positive")
         if not np.isfinite(self.reconnect_delay_s) or self.reconnect_delay_s < 0:
             raise ValueError("Invalid reconnect delay")
+        if type(self.decoder_threads) is not int or not 1 <= self.decoder_threads <= 64:
+            raise ValueError("Decoder thread count must be an integer within 1..64")
+        if not hasattr(cv2, "CAP_PROP_N_THREADS"):
+            raise ValueError("This OpenCV build does not expose decoder thread configuration")
 
     @classmethod
     def from_env(cls):
@@ -69,12 +74,17 @@ class RTSPCamera:
         self._sequence = 0
         self._connection = 0
         self.last_error = None
+        self.decoder_threads_applied = None
 
     def start(self):
         if self._thread is not None:
             raise RuntimeError("Camera is already started")
-        # FFmpeg options are process global in OpenCV; all instances use TCP.
-        os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp"
+        # OpenCV reads these process-global options when opening a capture. All
+        # instances use the same policy: no demux buffer and no decoder delay.
+        # A latest-frame Python cache cannot remove FFmpeg's frame-thread queue.
+        os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = (
+            "rtsp_transport;tcp|fflags;nobuffer|flags;low_delay"
+        )
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="industry-cv-rtsp", daemon=True)
         self._thread.start()
@@ -93,12 +103,18 @@ class RTSPCamera:
                         c.open_timeout_ms,
                         cv2.CAP_PROP_READ_TIMEOUT_MSEC,
                         c.read_timeout_ms,
+                        cv2.CAP_PROP_N_THREADS,
+                        c.decoder_threads,
                     ],
                 )
                 if not cap.isOpened():
                     raise RuntimeError(
                         "RTSP connection failed; check network, credentials and path"
                     )
+                applied = cap.get(cv2.CAP_PROP_N_THREADS)
+                if applied != c.decoder_threads:
+                    raise RuntimeError("Requested decoder thread count was not applied")
+                self.decoder_threads_applied = int(applied)
                 self._connection += 1
                 while not self._stop.is_set():
                     ok, image = cap.read()
@@ -116,6 +132,7 @@ class RTSPCamera:
                 with self._condition:
                     self.last_error = "RTSP unavailable; check camera connection and settings"
                     self._frame = None
+                    self.decoder_threads_applied = None
                     self._condition.notify_all()
             finally:
                 if cap is not None:
@@ -161,6 +178,7 @@ class RTSPCamera:
                 raise RuntimeError("Camera backend did not stop within configured timeouts")
             self._thread = None
         self._frame = None
+        self.decoder_threads_applied = None
 
     def __enter__(self):
         return self.start()

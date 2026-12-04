@@ -32,4 +32,4 @@ line-length = 100
 Repository = "https://github.com/yizhongzhang1989/industry_cv"
 
 [tool.setuptools.package-data]
-industry_cv = ["profiles/*/*.json"]
+industry_cv = ["profiles/*/*.json", "profiles/ros/*.html"]

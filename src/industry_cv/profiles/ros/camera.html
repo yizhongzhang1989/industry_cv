@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh"><meta charset="utf-8"><title>相机</title>
+<style>body{font:16px system-ui;max-width:1000px;margin:32px auto;background:#17202b;color:#e8eff7}button,input{padding:9px;margin:4px}img{max-width:100%;display:block;margin:20px 0}pre{white-space:pre-wrap}a{color:#8cd2ff}</style>
+<h1>相机预览</h1><p>原始图像、预览与快照来自同一采集源。状态中的时间为主机收到图像的时间。</p>
+<button data-command="start">开始采集</button><button data-command="stop">停止采集</button>
+<button data-command="restart">重启采集</button><button data-command="snapshot">拍摄快照</button>
+<label><input id="publish" type="checkbox">发布 ROS 图像</label>
+<a href="/download_snapshot">下载最近快照</a><p id="message" role="status"></p>
+<img id="preview" alt="相机实时图像"><pre id="status"></pre>
+<script>
+const preview=document.getElementById('preview');let streaming=false;
+async function post(path,data={}){const r=await fetch('/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const result=await r.json();document.getElementById('message').textContent=JSON.stringify(result);return result}
+document.querySelectorAll('[data-command]').forEach(button=>button.onclick=()=>post(button.dataset.command));
+document.getElementById('publish').onchange=e=>post('ros_image_publish',{enable:e.target.checked});
+async function refresh(){try{const status=await(await fetch('/status')).json();document.getElementById('status').textContent=JSON.stringify(status,null,2);if(status.ready&&!streaming){preview.src='/video_feed?t='+Date.now();streaming=true}else if(!status.ready){preview.removeAttribute('src');streaming=false}const p=await(await fetch('/ros_image_publish')).json();document.getElementById('publish').checked=p.enabled}catch(e){document.getElementById('message').textContent='相机节点连接中断';preview.removeAttribute('src');streaming=false}}
+preview.onerror=()=>{streaming=false};refresh();setInterval(refresh,1000);
+</script></html>

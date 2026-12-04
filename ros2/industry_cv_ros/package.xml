@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>industry_cv_ros</name><version>0.1.0</version>
+  <description>Reusable camera nodes independent of station orchestration</description>
+  <maintainer email="yizhongzhang1989@users.noreply.github.com">Industry CV contributors</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_python</buildtool_depend>
+  <exec_depend>rclpy</exec_depend><exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend><exec_depend>std_srvs</exec_depend>
+  <exec_depend>robot_runtime_common</exec_depend><exec_depend>robot_status_redis</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

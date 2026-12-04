@@ -105,3 +105,68 @@ def test_coincident_landmarks_with_different_ids_are_not_independent_points(tmp_
             tmp_path, tmp_path / "model", views, points, provenance={"source": "test"}
         )
     assert not (tmp_path / "model").exists()
+
+
+def test_evaluation_pixels_do_not_contribute_to_initial_colors(tmp_path):
+    views, points = scene(tmp_path)
+    output = tmp_path / "model"
+    result = export_known_scene(
+        tmp_path,
+        output,
+        views,
+        points,
+        provenance={"source": "synthetic training/evaluation split"},
+        color_view_names=["0.png", "1.png"],
+    )
+    assert result["color_view_names"] == ["0.png", "1.png"]
+    assert set(result["color_observation_counts"].values()) == {2}
+    model = pycolmap.Reconstruction(output)
+    for point in model.points3D.values():
+        np.testing.assert_array_equal(point.color, [20, 20, 20])
+        assert point.track.length() == 3
+    # Alter only held-out pixels: geometry and initial colors must remain identical.
+    assert cv2.imwrite(str(tmp_path / "2.png"), np.full((100, 160, 3), 255, np.uint8))
+    export_known_scene(
+        tmp_path,
+        tmp_path / "changed",
+        views,
+        points,
+        provenance={"source": "changed held-out pixels"},
+        color_view_names=["0.png", "1.png"],
+    )
+    changed = pycolmap.Reconstruction(tmp_path / "changed")
+    for key, point in model.points3D.items():
+        np.testing.assert_array_equal(changed.points3D[key].color, point.color)
+        np.testing.assert_array_equal(changed.points3D[key].xyz, point.xyz)
+
+
+@pytest.mark.parametrize("names", [[], ["unknown"], ["0.png", "0.png"], "0.png", [None]])
+def test_invalid_color_selection_never_writes_model(tmp_path, names):
+    views, points = scene(tmp_path)
+    with pytest.raises(ValueError, match="color_view_names"):
+        export_known_scene(
+            tmp_path,
+            tmp_path / "model",
+            views,
+            points,
+            provenance={"source": "test"},
+            color_view_names=names,
+        )
+    assert not (tmp_path / "model").exists()
+
+
+def test_no_fallback_to_evaluation_color_for_unseen_training_landmark(tmp_path):
+    views, points = scene(tmp_path)
+    points["e"] = [0, 0, 0]
+    for i in (1, 2):
+        views[i]["observations"].append({"landmark_id": "e", "pixel": [80 + 20 * (i - 1), 50]})
+    with pytest.raises(ValueError, match="no selected color observation"):
+        export_known_scene(
+            tmp_path,
+            tmp_path / "model",
+            views,
+            points,
+            provenance={"source": "test"},
+            color_view_names=["0.png"],
+        )
+    assert not (tmp_path / "model").exists()

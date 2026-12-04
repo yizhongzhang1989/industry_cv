@@ -10,7 +10,9 @@ import numpy as np
 from ..geometry.rigid import rigid_transform
 
 
-def export_known_scene(images, output, views, landmarks, *, provenance, max_error_px=2.0):
+def export_known_scene(
+    images, output, views, landmarks, *, provenance, max_error_px=2.0, color_view_names=None
+):
     """Write COLMAP input from externally supplied optical models and landmarks.
 
     ``views`` contain name, camera_model, camera_params, image_size,
@@ -18,6 +20,8 @@ def export_known_scene(images, output, views, landmarks, *, provenance, max_erro
     string IDs to 3D positions in metres. Cameras are separate for every view.
     No bundle adjustment or triangulation is performed. Small reprojection
     residuals do not validate camera models, physical scale or scene geometry.
+    ``color_view_names`` limits initial point colors to explicitly selected views;
+    use training views to exclude evaluation pixels from color initialization.
     """
     import pycolmap
 
@@ -28,6 +32,20 @@ def export_known_scene(images, output, views, landmarks, *, provenance, max_erro
     views = list(views)
     if len(views) < 3 or len({v["name"] for v in views}) != len(views):
         raise ValueError("at least three uniquely named views required")
+    if color_view_names is None:
+        color_names = {v["name"] for v in views}
+    else:
+        if isinstance(color_view_names, (str, bytes)):
+            raise ValueError("color_view_names must contain unique known view names")
+        color_view_names = list(color_view_names)
+        if (
+            not color_view_names
+            or any(not isinstance(name, str) for name in color_view_names)
+            or len(set(color_view_names)) != len(color_view_names)
+            or not set(color_view_names) <= {v["name"] for v in views}
+        ):
+            raise ValueError("color_view_names must contain unique known view names")
+        color_names = set(color_view_names)
     if not isinstance(landmarks, dict) or not landmarks:
         raise ValueError("named landmarks required")
     points = {}
@@ -109,12 +127,15 @@ def export_known_scene(images, output, views, landmarks, *, provenance, max_erro
         model.add_image_with_trivial_frame(image, pycolmap.Rigid3d(transform[:3]))
         for index, key in enumerate(ids):
             tracks.setdefault(key, pycolmap.Track()).add_element(image_id, index)
-            x, y = measured[index].astype(int)
-            colors.setdefault(key, []).append(pixels[y, x, ::-1])
+            if view["name"] in color_names:
+                x, y = measured[index].astype(int)
+                colors.setdefault(key, []).append(pixels[y, x, ::-1])
     included = []
     for key, track in tracks.items():
         if track.length() < 2:
             continue
+        if key not in colors:
+            raise ValueError("shared landmark has no selected color observation")
         model.add_point3D(
             points[key], track, np.rint(np.mean(colors[key], axis=0)).astype(np.uint8)
         )
@@ -133,6 +154,8 @@ def export_known_scene(images, output, views, landmarks, *, provenance, max_erro
         "gaussian_trained": False,
         "provenance": provenance,
         "image_sha256": digests,
+        "color_view_names": sorted(color_names),
+        "color_observation_counts": {key: len(colors[key]) for key in included},
         "views": views,
         "landmarks": {key: value.tolist() for key, value in points.items()},
         "included_landmarks": sorted(included),

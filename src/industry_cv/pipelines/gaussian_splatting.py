@@ -227,7 +227,9 @@ def train_gaussian_splats(
         record["exit_code"] = code
         if code:
             raise RuntimeError(f"Brush exited with {code}; see training.log")
-        artifact = export / f"export_{steps:04d}.ply"
+        # Brush pads intermediate checkpoints to the total-step digit count.
+        # The final checkpoint therefore has exactly the total step count.
+        artifact = export / f"export_{steps}.ply"
         record["artifact"] = str(artifact.relative_to(output))
         record.update(inspect_gaussian_ply(artifact))
         text = (output / "training.log").read_text(errors="replace")

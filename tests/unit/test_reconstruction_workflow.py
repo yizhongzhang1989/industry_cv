@@ -110,6 +110,49 @@ def test_failed_training_keeps_exit_status(tmp_path):
     assert "artifact" not in result
 
 
+@pytest.mark.parametrize(
+    "steps,filename",
+    [(500, "export_500.ply"), (4000, "export_4000.ply"), (10000, "export_10000.ply")],
+)
+def test_final_checkpoint_uses_actual_brush_digit_width(tmp_path, monkeypatch, steps, filename):
+    model, images, _ = small_model(tmp_path)
+    dataset = tmp_path / "dataset"
+    export_gaussian_dataset(model, images, dataset)
+    executable = tmp_path / "trainer"
+    executable.write_text("#!/bin/sh\nexit 0\n")
+    executable.chmod(0o755)
+
+    class CompletedTrainer:
+        pid = 123
+
+        def __init__(self, command, **kwargs):
+            from pathlib import Path
+
+            export = Path(command[command.index("--export-path") + 1])
+            export.mkdir()
+            fields = "x y z f_dc_0 f_dc_1 f_dc_2 opacity scale_0 scale_1 scale_2 rot_0 rot_1 rot_2 rot_3".split()
+            (export / filename).write_text(
+                "ply\nformat ascii 1.0\nelement vertex 1\n"
+                + "".join(f"property float {field}\n" for field in fields)
+                + "end_header\n0 0 0 0 0 0 0 -5 -5 -5 1 0 0 0\n"
+            )
+
+        def wait(self, timeout=None):
+            return 0
+
+        def poll(self):
+            return 0
+
+    monkeypatch.setattr(
+        "industry_cv.pipelines.gaussian_splatting.subprocess.Popen", CompletedTrainer
+    )
+    result = train_gaussian_splats(
+        dataset, tmp_path / "run", executable=executable, steps=steps, eval_split_every=2
+    )
+    assert result["status"] == "trained" and result["exit_code"] == 0
+    assert result["artifact"] == f"exports/{filename}" and result["gaussians"] == 1
+
+
 def nested_dataset(tmp_path):
     import pycolmap
 

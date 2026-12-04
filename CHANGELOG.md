@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 新增 `CameraCalibration.observe_marker_centers`：沿用原生网格角点身份，返回完整标记的
+  板坐标中心及原图透视中心；排除部分/退化四边形，不授权机器人运动或声称物理接触。
+
 - RTSP 默认使用单线程解码及 FFmpeg `nobuffer` / `low_delay`，避免多核机器的
   帧线程队列造成可见延时；新增 `CameraConfig.decoder_threads`（默认 1，1–64），
   打开流时核对实际线程数。ROS 同名参数需重启生效，原分辨率与接收时间语义不变。

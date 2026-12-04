@@ -154,6 +154,59 @@ class CameraCalibration:
         )
         return result
 
+    def observe_marker_centers(self, image):
+        """Identify fully visible grid markers and their perspective centers.
+
+        Board coordinates use native geometry; pixel centers are intersections
+        of diagonals in the raw image, with uncorrected lens distortion. These
+        are optical candidates, never robot targets or evidence of contact.
+        """
+        if self.pattern_config["pattern_id"] != "grid_board":
+            raise ValueError("marker centers require a grid_board pattern")
+        observation = self.observe(image)
+        result = {
+            **observation,
+            "markers": [],
+            "pixel_center_method": "raw_pixel_diagonal_intersection",
+            "lens_distortion_corrected": False,
+            "motion_authorized": False,
+        }
+        if not observation["found"]:
+            return result
+        indices = observation["corner_indices"]
+        rows = {index: row for row, index in enumerate(indices)}
+        pixels = np.asarray(observation["image_points"], dtype=float)
+        objects = np.asarray(observation["object_points_m"], dtype=float)
+        for marker_id in sorted({i // 4 for i in indices}):
+            native = [4 * marker_id + k for k in range(4)]
+            if not all(i in rows for i in native):
+                continue
+            selected = [rows[i] for i in native]
+            quad = pixels[selected]
+            if (
+                (quad < 0).any()
+                or (quad >= observation["image_size"]).any()
+                or not cv2.isContourConvex(quad.astype(np.float32))
+                or abs(cv2.contourArea(quad.astype(np.float32))) < 1
+            ):
+                continue
+            homography = cv2.getPerspectiveTransform(
+                np.float32([[0, 0], [1, 0], [1, 1], [0, 1]]), quad.astype(np.float32)
+            )
+            point = homography @ [0.5, 0.5, 1]
+            if not np.isfinite(point).all() or abs(point[2]) < 1e-12:
+                continue
+            result["markers"].append(
+                {
+                    "id": marker_id,
+                    "corner_indices": native,
+                    "corners_px": quad.tolist(),
+                    "center_px": (point[:2] / point[2]).tolist(),
+                    "board_center_m": objects[selected].mean(axis=0).tolist(),
+                }
+            )
+        return result
+
     def run(self, views, output, *, mode="intrinsic", minimum_fit_views=10):
         """Calibrate, then call generate_calibration_report on the same live objects.
 

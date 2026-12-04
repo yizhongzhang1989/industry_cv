@@ -64,3 +64,14 @@ industry-cv validate-calibration /path/to/site/validation.json \
 退出码 0 表示所提交点均在容差内，且未复用拟合位置；退出码 3 表示验证未通过，报告保留具体原因；退出码 2 为输入错误。默认距任何拟合点不足 1 像素的验证点视为复用，可用 JSON 的 `min_separation_px` 显式设置。旧标定文件若没有 `fit_pixels`，仍可做投影，但无法证明验证位置独立，报告不会通过；用保存的真实原始对应点重新拟合后再验证。
 
 位置不重复只是独立测量的必要条件。工具不能证明机器人坐标确实由独立测量获得。通过结果仅覆盖这些样本点的 XY，不能证明整片工作区、Z、高度误差、TCP、图像识别或实际抓取成功。上层应将报告与原始对应点、当前相机安装状态及工艺要求一并使用；验证不会自动改变 `VisionPipeline` 的视觉 `pickable` 结果。
+
+## 网格标记中心
+
+`CameraCalibration.observe_marker_centers(image)` 仅适用于 `grid_board`，复用原生检测和
+完整板序号。返回原有 `observe()` 字段，并增加 `markers` 列表，按 `id` 排序；每项有
+`corner_indices`、`corners_px`、`center_px` 与 `board_center_m`。未检测到板或没有完整
+有效标记时列表为空。部分、裁切、自交和退化四边形不输出中心。
+
+`center_px` 是原图四角的透视对角线交点，不是四个像素的平均值；尚未校正镜头畸变。
+`board_center_m` 使用原生板几何，不能当作机器人坐标。接口不读取设备、不发出运动，
+不接受标定或证明接触；上层负责选择目标、图像来源/时效、畸变和坐标转换。

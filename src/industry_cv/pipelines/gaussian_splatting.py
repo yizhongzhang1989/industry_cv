@@ -7,7 +7,42 @@ import re
 import subprocess
 from pathlib import Path
 
+import cv2
 import numpy as np
+
+
+def _stage_brush_dataset(dataset, destination, model, names, eval_split_every):
+    """Use unique flat names: Brush mask lookup and eval export discard directories."""
+    for folder in ("images", "sparse"):
+        (destination / folder).mkdir(parents=True)
+    masked = (dataset / "masks").exists()
+    if masked:
+        (destination / "masks").mkdir()
+    images = {image.name: image for image in model.images.values()}
+    rows = []
+    for index, name in enumerate(names):
+        image = images[name]
+        camera = model.cameras[image.camera_id]
+        flat = f"view{index:06d}{Path(name).suffix.lower()}"
+        row = {"source": name, "renderer": flat, "split": "train"}
+        if index % eval_split_every == 0:
+            row["split"] = "evaluation"
+        for folder in ("images", "masks") if masked else ("images",):
+            path = (dataset / folder / name).resolve()
+            if not path.is_relative_to(dataset / folder) or not path.is_file():
+                raise ValueError("dataset image or mask unavailable or outside its directory")
+            data = path.read_bytes()
+            pixels = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED)
+            if pixels is None or pixels.shape[:2] != (camera.height, camera.width):
+                raise ValueError("dataset image or mask size differs from camera")
+            if folder == "masks" and (pixels.ndim != 2 or not set(np.unique(pixels)) <= {0, 255}):
+                raise ValueError("dataset masks must be binary grayscale")
+            (destination / folder / flat).write_bytes(data)
+            row[folder + "_sha256"] = hashlib.sha256(data).hexdigest()
+        image.name = flat
+        rows.append(row)
+    model.write(destination / "sparse")
+    return rows
 
 
 def inspect_gaussian_ply(path):
@@ -107,6 +142,8 @@ def train_gaussian_splats(
         raise ValueError("Brush executable is unavailable")
     model = pycolmap.Reconstruction(dataset / "sparse")
     names = sorted(model.images[i].name for i in model.reg_image_ids())
+    if len(set(names)) != len(names):
+        raise ValueError("dataset image names must be unique")
     if len(names) < max(3, eval_split_every) or model.num_points3D() == 0:
         raise ValueError("need nonempty geometry, training views and held-out views")
     for name in names:
@@ -118,11 +155,12 @@ def train_gaussian_splats(
             "warm-start initialization must be explicit; init.ply is not supported here"
         )
     output.mkdir(parents=True, exist_ok=False)
+    renderer_dataset = output / "brush-input"
     export = output / "exports"
     period = min(eval_every, steps)
     command = [
         str(executable),
-        str(dataset),
+        str(renderer_dataset),
         "--total-steps",
         str(steps),
         "--export-every",
@@ -146,6 +184,7 @@ def train_gaussian_splats(
         "command": command,
         "steps_requested": steps,
         "input_views": names,
+        "renderer_dataset": "brush-input",
         "dataset_sha256": {
             str(path.relative_to(dataset)): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in sorted(dataset.rglob("*"))
@@ -165,6 +204,10 @@ def train_gaussian_splats(
     save()
     child = None
     try:
+        record["renderer_views"] = _stage_brush_dataset(
+            dataset, renderer_dataset, model, names, eval_split_every
+        )
+        save()
         with (output / "training.log").open("w") as log:
             child = subprocess.Popen(
                 command,

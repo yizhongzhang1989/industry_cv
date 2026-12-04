@@ -108,3 +108,85 @@ def test_failed_training_keeps_exit_status(tmp_path):
     result = json.loads((tmp_path / "run/training.json").read_text())
     assert result["status"] == "failed" and result["exit_code"] == 7
     assert "artifact" not in result
+
+
+def nested_dataset(tmp_path):
+    import pycolmap
+
+    model_dir, images, masks = small_model(tmp_path)
+    dataset = tmp_path / "dataset"
+    export_gaussian_dataset(model_dir, images, dataset, masks=masks)
+    model = pycolmap.Reconstruction(dataset / "sparse")
+    for image_id in model.reg_image_ids():
+        image = model.images[image_id]
+        name = f"camera-{image_id}/frame.png"
+        for folder in ("images", "masks"):
+            path = dataset / folder / name
+            path.parent.mkdir()
+            (dataset / folder / image.name).rename(path)
+        image.name = name
+    model.write(dataset / "sparse")
+    executable = tmp_path / "trainer"
+    executable.write_text("#!/bin/sh\nexit 7\n")
+    executable.chmod(0o755)
+    return dataset, executable
+
+
+def test_training_flattens_nested_names_and_preserves_geometry_and_masks(tmp_path):
+    import hashlib
+    import pycolmap
+
+    dataset, executable = nested_dataset(tmp_path)
+    original = pycolmap.Reconstruction(dataset / "sparse")
+    with pytest.raises(RuntimeError, match="exited with 7"):
+        train_gaussian_splats(
+            dataset, tmp_path / "run", executable=executable, steps=2, eval_split_every=2
+        )
+    record = json.loads((tmp_path / "run/training.json").read_text())
+    staged = tmp_path / "run" / record["renderer_dataset"]
+    assert record["command"][1] == str(staged)
+    model = pycolmap.Reconstruction(staged / "sparse")
+    assert len({row["renderer"] for row in record["renderer_views"]}) == 3
+    assert [row["split"] for row in record["renderer_views"]] == [
+        "evaluation",
+        "train",
+        "evaluation",
+    ]
+    for row in record["renderer_views"]:
+        assert "/" not in row["renderer"]
+        for folder in ("images", "masks"):
+            data = (dataset / folder / row["source"]).read_bytes()
+            assert (staged / folder / row["renderer"]).read_bytes() == data
+            assert row[folder + "_sha256"] == hashlib.sha256(data).hexdigest()
+    for image_id in original.reg_image_ids():
+        np.testing.assert_array_equal(
+            model.images[image_id].cam_from_world().matrix(),
+            original.images[image_id].cam_from_world().matrix(),
+        )
+        np.testing.assert_array_equal(
+            model.images[image_id].points2D[0].xy, original.images[image_id].points2D[0].xy
+        )
+    unchanged = pycolmap.Reconstruction(dataset / "sparse")
+    assert all("/" in image.name for image in unchanged.images.values())
+
+
+@pytest.mark.parametrize("bad", ["missing", "size", "gray", "escape"])
+def test_invalid_training_mask_fails_before_process_start(tmp_path, bad):
+    dataset, executable = nested_dataset(tmp_path)
+    mask = dataset / "masks/camera-1/frame.png"
+    if bad == "missing":
+        mask.unlink()
+    if bad in {"size", "gray"}:
+        shape, value = ((32, 32), 255) if bad == "size" else ((64, 64), 100)
+        assert cv2.imwrite(str(mask), np.full(shape, value, np.uint8))
+    if bad == "escape":
+        outside = tmp_path / "outside.png"
+        mask.rename(outside)
+        mask.symlink_to(outside)
+    with pytest.raises(ValueError, match="mask"):
+        train_gaussian_splats(
+            dataset, tmp_path / "run", executable=executable, steps=2, eval_split_every=2
+        )
+    record = json.loads((tmp_path / "run/training.json").read_text())
+    assert record["status"] == "failed"
+    assert "pid" not in record and "exit_code" not in record

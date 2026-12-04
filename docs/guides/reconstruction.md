@@ -71,6 +71,15 @@ GaussianSplats3D 的 `gaussian-splats-3d.module.js`；库不下载或启动服�
 子进程并保留失败状态；不根据旧 PID 或日志自动恢复。当前接口从稀疏点开始训练，
 显式拒绝可能被 Brush 隐式加载的 `init.ply`。
 
+训练前在输出目录的 `brush-input/` 复制一个只含当前模型的输入集，按原始名称排序，
+改用唯一的平铺 `view000000.png` 等名称。Brush 0.3 的遮罩搜索及留出图保存不保留
+多相机子目录，直接使用同名 `camera-a/frame.png`、`camera-b/frame.png` 会漏掉遮罩
+或覆盖渲染文件。适配保留像素、相机、点和顺序，不改动原数据集；遮罩目录存在时
+要求每个视图都有同尺寸的二值灰度遮罩。`training.json.renderer_views` 逐项记录
+`source`、`renderer`、`split`（train/evaluation）和图片/遮罩 SHA256。
+评估时以此映射选择 `brush-input/images` 与 `brush-input/masks` 中的原图和
+`exports/eval_STEP` 中的对应渲染；若训练缩放了图像，先显式保存同网格的评估输入。
+
 留出渲染验证训练外图像的颜色预测；SfM 使用了全部图像，因此这不是完全独立的几何
 验证。库不自动接受模型覆盖、公制尺度或机器人碰撞精度，现场须另行评估。
 

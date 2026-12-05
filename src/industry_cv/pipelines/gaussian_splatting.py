@@ -127,6 +127,7 @@ def train_gaussian_splats(
     start_step=0,
     initialization_provenance=None,
     regularization=None,
+    learning_rates=None,
 ):
     """Train with a caller-provided Brush executable; no downloads or shell commands.
 
@@ -134,13 +135,18 @@ def train_gaussian_splats(
     device on AMD/Intel or CPU. Held-out render metrics do not prove full coverage,
     metric scale or robot collision geometry. New output is always required.
     ``initial_gaussians`` explicitly seeds from a validated Gaussian PLY with
-    caller-supplied provenance. ``start_step`` offsets the schedule and ``steps``
+    caller-supplied provenance. ``start_step`` offsets iteration indices and ``steps``
     is its exclusive end, not a count of additional updates. Optimizer and random
     state are new; this is not an exact continuation of the original training.
     ``regularization`` explicitly overrides Brush's ``opac_loss_weight``,
     ``scale_loss_weight`` (0..1), or ``aux_loss_time`` (0..2). Omitted keys
     preserve executable defaults. Its schedule uses the global step/steps ratio,
     including ``start_step``; it is not restarted at the beginning of this call.
+    ``learning_rates`` accepts the Brush ``lr_mean``, ``lr_mean_end``,
+    ``lr_coeffs_dc``, ``lr_opac``, ``lr_scale``, ``lr_scale_end`` and
+    ``lr_rotation`` options, each finite in (0, 1]. Omitted keys retain executable
+    defaults. Brush 0.3 creates fresh learning-rate decay schedulers even with
+    ``start_step``; overriding rates does not restore optimizer/scheduler state.
     """
     import pycolmap
 
@@ -176,6 +182,23 @@ def train_gaussian_splats(
                 f"regularization {key} must be finite within [0, {regularization_limits[key]}]"
             )
     regularization = {key: float(value) for key, value in regularization.items()}
+    rate_keys = (
+        "lr_mean",
+        "lr_mean_end",
+        "lr_coeffs_dc",
+        "lr_opac",
+        "lr_scale",
+        "lr_scale_end",
+        "lr_rotation",
+    )
+    if learning_rates is None:
+        learning_rates = {}
+    if not isinstance(learning_rates, dict) or learning_rates.keys() - set(rate_keys):
+        raise ValueError("learning_rates must contain only supported Brush rate options")
+    for key, value in learning_rates.items():
+        if type(value) not in (int, float) or not 0 < value <= 1 or not math.isfinite(value):
+            raise ValueError(f"learning_rates {key} must be finite within (0, 1]")
+    learning_rates = {key: float(value) for key, value in learning_rates.items()}
     initialization = None
     initial_data = None
     if initial_gaussians is None:
@@ -242,6 +265,9 @@ def train_gaussian_splats(
     for key in regularization_limits:
         if key in regularization:
             command.extend(["--" + key.replace("_", "-"), str(regularization[key])])
+    for key in rate_keys:
+        if key in learning_rates:
+            command.extend(["--" + key.replace("_", "-"), str(learning_rates[key])])
     record = {
         "status": "starting",
         "command": command,
@@ -250,6 +276,7 @@ def train_gaussian_splats(
         "updates_requested": steps - start_step,
         "initialization": initialization,
         "regularization": regularization,
+        "learning_rates": learning_rates,
         "input_views": names,
         "renderer_dataset": "brush-input",
         "dataset_sha256": {

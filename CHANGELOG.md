@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `train_gaussian_splats` 增加显式、校验并记录的 `learning_rates` 参数；未指定时
+  保留上游默认值。澄清 Brush 0.3 的步数偏移不会恢复学习率衰减器状态。
+
 - `train_gaussian_splats` 增加显式、校验并记录的 `regularization` 覆盖项；未指定时
   不改变上游默认参数。说明后期调度偏移可能使默认辅助损失不再生效，保持新优化器
   与物理质量验收的区别。

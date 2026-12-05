@@ -128,7 +128,7 @@ Python 导出只写文件，不自带 Playwright 或服务器依赖；`camera.js
 `initialization_provenance={"source_run": "previous/training.json"}` 与 `start_step=500`，
 以经过校验的旧 Gaussian 参数开始新训练。`steps=800` 表示执行索引 500–799 的
 300 次更新；`start_step` 必须为 `[0, steps)` 内的整数，非零时必须提供初值。
-这是带调度偏移的新优化过程，不恢复优化器或随机状态，不保证与连续训练等价。
+这是带迭代索引偏移的新优化过程，不恢复优化器或随机状态，不保证与连续训练等价。
 调用方负责核对旧模型的坐标、图像来源和留出划分；接口不会自动证明它们一致。
 初值复制为本次 `brush-input/init.ply`，保存源路径、字节哈希、Gaussian 数量及来源声明，
 不改动原模型。数据集根目录已有 `init.ply` 时仍拒绝，避免产生隐式或歧义的初值选择。
@@ -146,6 +146,19 @@ Brush 0.3.0 的默认辅助损失时段是 0.9，其实际系数为
 不能把开启正则化当作物理尺度或几何验收。公式及默认值依据
 [上游固定版本](https://github.com/ArthurBrussee/brush/blob/3edecbb2fe79d3e2c87eeab85b15e0b1dd10d486/crates/brush-train/src/train.rs#L142)，
 其他可执行文件版本的语义由调用方核对。
+
+学习率衰减使用另一套状态。Brush 0.3.0 在进入 `start_iter` 循环前新建
+`SplatTrainer`；其均值、尺度衰减器从初始学习率开始，每次实际更新推进一步，
+不会先跳过 `start_step` 次。因此迭代索引偏移不等于学习率状态恢复。见固定版本的
+[训练循环](https://github.com/ArthurBrussee/brush/blob/3edecbb2fe79d3e2c87eeab85b15e0b1dd10d486/crates/brush-process/src/train_stream.rs#L112)
+及[衰减器初始化](https://github.com/ArthurBrussee/brush/blob/3edecbb2fe79d3e2c87eeab85b15e0b1dd10d486/crates/brush-train/src/train.rs#L78)。
+
+可选 `learning_rates` 接受 `lr_mean`、`lr_mean_end`、`lr_coeffs_dc`、`lr_opac`、
+`lr_scale`、`lr_scale_end`、`lr_rotation`，每项必须是 `(0, 1]` 内的有限数值，
+布尔值、零和未知键拒绝。省略项保留可执行文件默认值；显式值传入对应 `--lr-*`
+参数，并保存在 `training.json.learning_rates`，包括失败记录。调用方可以显式选择
+较小的初始值以检验已有模型的后续优化，但这仍不恢复 Adam 动量、衰减器或随机状态。
+学习率和质量门槛应在训练前固定；图像质量与物理几何验收仍需分别完成。
 
 Brush 0.3.0 的图像尺寸探测会先精确读取 16387 字节；编码后更小的图像可能以
 `early eof` 失败，即使它们是合法 PNG。该上游限制与正则参数无关，库保留实际退出

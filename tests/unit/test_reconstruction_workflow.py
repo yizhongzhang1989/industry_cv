@@ -312,6 +312,8 @@ def test_explicit_gaussian_seed_is_copied_with_identity_and_fresh_optimizer(tmp_
     assert seed.read_bytes() == original and not (dataset / "init.ply").exists()
     assert record["status"] == "trained" and record["updates_requested"] == 300
     assert record["regularization"] == {}
+    assert record["learning_rates"] == {}
+    assert not any(arg.startswith("--lr-") for arg in record["command"])
     assert not {"--opac-loss-weight", "--scale-loss-weight", "--aux-loss-time"}.intersection(
         record["command"]
     )
@@ -418,5 +420,70 @@ def test_invalid_regularization_never_creates_output_or_starts_process(
             tmp_path / "run",
             executable=tmp_path / "absent-trainer",
             regularization=options,
+        )
+    assert not (tmp_path / "run").exists()
+
+
+def test_learning_rates_are_explicit_and_retained_on_failure(tmp_path):
+    dataset, executable = nested_dataset(tmp_path)
+    seed = gaussian_seed(tmp_path / "previous.ply")
+    rates = {
+        "lr_mean": 2e-6,
+        "lr_mean_end": 1e-6,
+        "lr_coeffs_dc": 1e-3,
+        "lr_opac": 2e-3,
+        "lr_scale": 3e-3,
+        "lr_scale_end": 2e-3,
+        "lr_rotation": 2e-4,
+    }
+    original = dict(rates)
+    with pytest.raises(RuntimeError, match="exited with 7"):
+        train_gaussian_splats(
+            dataset,
+            tmp_path / "run",
+            executable=executable,
+            steps=100,
+            start_step=95,
+            initial_gaussians=seed,
+            initialization_provenance={"source": "test"},
+            learning_rates=rates,
+            eval_split_every=2,
+        )
+    record = json.loads((tmp_path / "run/training.json").read_text())
+    assert record["status"] == "failed" and record["updates_requested"] == 5
+    assert record["learning_rates"] == rates == original
+    for key, value in rates.items():
+        flag = "--" + key.replace("_", "-")
+        assert record["command"].count(flag) == 1
+        assert float(record["command"][record["command"].index(flag) + 1]) == value
+    assert not record["initialization"]["optimizer_state_restored"]
+
+
+@pytest.mark.parametrize(
+    "rates",
+    [
+        [],
+        {"unknown": 1},
+        {"lr_mean": True},
+        {"lr_mean": "0.001"},
+        {"lr_mean": 0},
+        {"lr_mean": -1e-6},
+        {"lr_mean": float("nan")},
+        {"lr_scale": float("inf")},
+        {"lr_opac": 10**1000},
+        {"lr_rotation": 1.1},
+    ],
+)
+def test_invalid_learning_rates_fail_before_output_or_process(tmp_path, monkeypatch, rates):
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid learning rate started training")
+
+    monkeypatch.setattr("industry_cv.pipelines.gaussian_splatting.subprocess.Popen", forbidden)
+    with pytest.raises(ValueError, match="learning_rates"):
+        train_gaussian_splats(
+            tmp_path / "absent-dataset",
+            tmp_path / "run",
+            executable=tmp_path / "absent-trainer",
+            learning_rates=rates,
         )
     assert not (tmp_path / "run").exists()

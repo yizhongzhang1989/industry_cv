@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 新增 `GaussianCPURenderer`：显式相机的 NumPy SH0–SH3 浮点参考渲染，保留高斯
+  高动态范围颜色至合成完成，避免浏览器的系数截断及提前 8 位裁剪。返回 RGB、alpha
+  和来源／参数记录；有限超时、严格 PLY 校验，不启动硬件或自动接受物理孪生。
+
 - `train_gaussian_splats` 增加显式、校验并记录的 `learning_rates` 参数；未指定时
   保留上游默认值。澄清 Brush 0.3 的步数偏移不会恢复学习率衰减器状态。
 

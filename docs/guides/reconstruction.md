@@ -206,3 +206,43 @@ OpenCV 整数中心输入需同时给像素和主点加 0.5，不能只变换其
 报告始终保留 `metric_scale_verified=false`、`camera_calibration_accepted=false` 和
 `robot_collision_geometry_accepted=false`。使用已知板坐标初值不等于扫描得到离面深度，
 视图渲染指标不证明输入标定正确；机器人仿真还需要独立的尺度、碰撞体和工具验收。
+
+
+## 浮点 CPU 参考渲染
+
+`GaussianCPURenderer` 缓存模型后可按显式相机顺序生成图像，不需要浏览器、GPU
+或额外依赖。支持仅有 vertex 元素的 ASCII／小端 float32 Gaussian PLY，以及
+完整的 SH0–SH3。字段按名字读取；`f_rest_*` 为标准的按颜色通道排列，尺度与
+不透明度分别为 log scale／logit，四元数为 wxyz。非法数据、残缺系数和超出
+`max_gaussians`（默认 500000）的模型拒绝，源模型不会被修改。
+
+```python
+import numpy as np
+from industry_cv import GaussianCPURenderer
+
+renderer = GaussianCPURenderer("runs/training/exports/export_3000.ply")
+frame = renderer.render(
+    camera_matrix=K, camera_to_world=camera_to_world, image_size=(640, 480),
+    timeout_s=30,
+)
+rgb8 = np.rint(np.clip(frame["rgb"], 0, 1) * 255).astype(np.uint8)
+```
+
+相机约定与上面的浏览器接口一致：OpenCV 整数像素中心、相机 x 右／y 下／z 前，
+无畸变、无 skew，刚体变换映射到 PLY 坐标。默认 `near=0.01`、`far=1e10` 使用
+模型单位；调用方应按场景显式选择。球谐阶数默认使用模型完整阶数，也可显式
+降低 `spherical_harmonics_degree`。图像大小每维为 1–4096 的整数。
+
+返回 `rgb` 为 float32 RGB、已在黑底合成，值可能大于 1；`alpha` 为 float32
+累积不透明度，不代表距离或置信度。颜色按模型数值计算，不自动转换 gamma。
+负的球谐颜色在合成前取零，上界仅由调用方在最终显示时裁剪。与部分浏览器
+查看器不同，不先把 DC 或各高斯颜色压缩为 8 位。投影协方差加 0.3 px²，按中心
+深度稳定排序，alpha 范围 1/255–0.999；下一透射率不超过 1e−4 时跳过该贡献并
+终止该像素。它是确定性的 CPU 参考实现，不保证与所有训练器逐像素一致。
+算法约定参考 [Brush 0.3 固定源码](https://github.com/ArthurBrussee/brush/tree/3edecbb2fe79d3e2c87eeab85b15e0b1dd10d486/crates/brush-render/src/shaders)，
+使用解析测试单独核对投影、遮挡顺序、高动态范围颜色及三阶方向响应。
+
+`metadata` 保存模型哈希、相机、渲染约定及实际耗时。默认 30 秒有限时限在高斯
+之间检查，不能中断单个 NumPy 操作；超时抛异常、不返回部分图像。调用不改变
+全局线程设置或启动硬件。模型不包含的遮挡、碰撞、摩擦和接触物理不会被补出；
+渲染一致性也不接受标定、尺度、覆盖或完整数字孪生。

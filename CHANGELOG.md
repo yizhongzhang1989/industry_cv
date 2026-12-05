@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 新增显式 `CameraCalibration.decode_marker_region`：在调用方提出的图像四边形内
+  读取实际编码，要求黑边框、单元格对比度／像素一致性及字典零误码匹配；不接收
+  预期 ID，不把区域提案当作已检测边界或标定角点，原检测入口不自动调用它。
+
 - 新增 `CameraCalibration.observe_marker_identities`，独立返回解码成功且无歧义的
   网格标记身份和解码边界，排除重复及板外 ID。它不接受标定角点或授权运动；原有
   `observe` 和 `observe_marker_centers` 的亚像素细化与对称交点质量门槛保持不变。

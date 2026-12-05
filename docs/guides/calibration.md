@@ -92,3 +92,23 @@ industry-cv validate-calibration /path/to/site/validation.json \
 `lens_distortion_corrected=false` 和 `motion_authorized=false` 明确其用途：边界用于
 身份观测，不能替代精密标定角点、机器人坐标或接触证据。此接口无跨帧缓存；目标遮挡或
 解码失败时不会沿用旧身份。图像时效、目标选择及独立板位姿质量由上层验证。
+
+## 显式区域编码读取
+
+`CameraCalibration.decode_marker_region(image, corners_px)` 在调用方提供的四边形内
+读取当前图像编码。可用于外侧阴影将黑边框连接到其他物体、使通用轮廓提取失败但
+编码仍可见的情况。只接受 `grid_board`、uint8 灰度／BGR 图像及图像内四个顺时针
+角点（图像 y 轴向下，起始顶点任意）。调用方负责区域提案及图像时效；该方法没有
+预期 ID 参数，不根据板上位置赋予身份，不依赖前一帧，也不由其他观测入口自动调用。
+
+每条原图边至少覆盖每编码单元两像素。透视展开后按每单元十像素采样，取中间 60%
+区域；Otsu 二值分类须满足黑白单元均值间距至少 40 RGB8、每单元像素一致性至少
+90%、全部边框单元为黑。内部编码必须与配置字典零误码匹配，不能修补遮挡的编码。
+这不是镜头去畸变；过小、低对比、混合单元、坏边框及无精确字典匹配均返回拒绝原因。
+
+输出含 `found`、实际 `decoded_id`、字典 `rotation`、`region_corners_px`、质量统计
+及 `rejection_reason`。解出板外 ID 时保留该 ID，`found=false`。板内其他 ID 正常
+返回，调用方须再核对目标；本方法不能判断同一帧其他区域是否有重复 ID。区域来源为
+`corner_source="provided_region"`，始终保留 `boundary_detected=false`、
+`calibration_corners_accepted=false`、`motion_authorized=false`，不输出精密中心
+或机器人坐标。区域提案、编码识别、标定质量与实物接触证据应分别记录。

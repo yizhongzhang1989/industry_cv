@@ -1,0 +1,126 @@
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+from industry_cv import CameraCalibration
+
+TOOLKIT = Path(__file__).resolve().parents[2] / "third_party/camera_calibration_toolkit"
+
+
+def fixture(marker_id=4, dictionary_id=cv2.aruco.DICT_APRILTAG_36h11):
+    calibration = CameraCalibration(
+        TOOLKIT,
+        {
+            "pattern_id": "grid_board",
+            "parameters": {
+                "width": 3,
+                "height": 3,
+                "marker_size": 0.02,
+                "marker_spacing": 0.005,
+                "dictionary_id": dictionary_id,
+                "border_bits": 2,
+            },
+        },
+    )
+    image = np.full((260, 260), 255, np.uint8)
+    image[50:210, 50:210] = cv2.aruco.generateImageMarker(
+        calibration.pattern.aruco_dict, marker_id, 160, borderBits=2
+    )
+    corners = np.array([[50, 50], [209, 50], [209, 209], [50, 209]], float)
+    return calibration, image, corners
+
+
+@pytest.mark.parametrize("rotation", range(4))
+def test_region_decodes_observed_code_with_cyclic_proposal(rotation):
+    calibration, image, corners = fixture()
+    result = calibration.decode_marker_region(image, np.roll(corners, rotation, axis=0))
+    assert result["found"] and result["decoded_id"] == 4
+    assert result["maximum_bit_corrections"] == 0
+    assert result["corner_source"] == "provided_region"
+    assert not result["boundary_detected"] and not result["calibration_corners_accepted"]
+    assert not result["motion_authorized"]
+    assert "center_px" not in result and "object_points" not in result
+
+
+def test_external_black_bridge_breaks_contour_but_code_is_still_read():
+    calibration, image, corners = fixture()
+    assert 4 in [m["id"] for m in calibration.observe_marker_identities(image)["markers"]]
+    # The 20-pixel overlap stays within the 32-pixel black border; code bits
+    # are untouched while its external contour joins the image edge.
+    image[:70, :70] = 0
+    assert 4 not in [m["id"] for m in calibration.observe_marker_identities(image)["markers"]]
+    result = calibration.decode_marker_region(image, corners)
+    assert result["found"] and result["decoded_id"] == 4
+
+
+def test_perspective_bgr_region_reads_the_actual_code():
+    calibration, image, corners = fixture()
+    proposed = np.array([[50, 20], [230, 65], [180, 240], [10, 190]], np.float32)
+    transform = cv2.getPerspectiveTransform(corners.astype(np.float32), proposed)
+    image = cv2.warpPerspective(image, transform, (260, 260), borderValue=255)
+    result = calibration.decode_marker_region(cv2.cvtColor(image, cv2.COLOR_GRAY2BGR), proposed)
+    assert result["found"] and result["decoded_id"] == 4
+
+
+def test_different_region_code_is_not_assigned_the_expected_board_id():
+    calibration, image, corners = fixture(marker_id=7)
+    result = calibration.decode_marker_region(image, corners)
+    assert result["found"] and result["decoded_id"] == 7
+    calibration, image, corners = fixture(marker_id=20)
+    result = calibration.decode_marker_region(image, corners)
+    assert not result["found"] and result["decoded_id"] == 20
+    assert result["rejection_reason"] == "code_outside_board"
+
+
+@pytest.mark.parametrize("dictionary_id", [cv2.aruco.DICT_APRILTAG_36h11, cv2.aruco.DICT_6X6_250])
+def test_one_flipped_code_bit_is_rejected_without_dictionary_correction(dictionary_id):
+    calibration, image, corners = fixture(dictionary_id=dictionary_id)
+    image[82:98, 82:98] = 255 - image[82:98, 82:98]
+    result = calibration.decode_marker_region(image, corners)
+    assert not result["found"] and result["rejection_reason"] == "no_exact_dictionary_code"
+
+
+def test_nonblack_border_is_not_repaired_by_the_proposal():
+    calibration, image, corners = fixture()
+    image[50:66, 50:66] = 255
+    result = calibration.decode_marker_region(image, corners)
+    assert not result["found"] and result["rejection_reason"] == "nonblack_border"
+
+
+@pytest.mark.parametrize("kind", ["blank", "low_contrast", "covered_code", "mixed_cell"])
+def test_unreadable_or_uncertain_pixels_are_rejected(kind):
+    calibration, image, corners = fixture()
+    if kind == "blank":
+        image[:] = 255
+    elif kind == "low_contrast":
+        image = (image.astype(float) / 255 * 20 + 100).astype(np.uint8)
+    elif kind == "covered_code":
+        image[82:178, 82:178] = 0
+    else:
+        image[82:90, 82:98] = 255 - image[82:90, 82:98]
+    assert not calibration.decode_marker_region(image, corners)["found"]
+
+
+@pytest.mark.parametrize(
+    "corners",
+    [
+        [[-1, 50], [209, 50], [209, 209], [50, 209]],
+        [[50, 50], [209, 209], [209, 50], [50, 209]],
+        [[50, 209], [209, 209], [209, 50], [50, 50]],
+        [[50, 50], [209, 50], [209, float("nan")], [50, 209]],
+    ],
+)
+def test_invalid_or_reflected_proposals_are_rejected(corners):
+    calibration, image, _ = fixture()
+    with pytest.raises(ValueError, match="region"):
+        calibration.decode_marker_region(image, corners)
+
+
+def test_insufficient_source_resolution_cannot_be_fixed_by_upsampling():
+    calibration, image, corners = fixture()
+    image = cv2.resize(image, (26, 26))
+    result = calibration.decode_marker_region(image, corners / 10)
+    assert not result["found"]
+    assert result["rejection_reason"] == "insufficient_source_resolution"

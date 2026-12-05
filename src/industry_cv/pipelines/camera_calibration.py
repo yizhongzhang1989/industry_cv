@@ -213,6 +213,96 @@ class CameraCalibration:
         result["found"] = bool(result["markers"])
         return result
 
+    def decode_marker_region(self, image, corners_px):
+        """Read an exact grid code inside an explicitly proposed quadrilateral.
+
+        The four image corners must be clockwise (image y points down), with
+        arbitrary cyclic starting corner. They are a proposal, not detected
+        boundaries or calibration correspondences. No expected ID is accepted:
+        the observed bits must exactly identify a code in the configured
+        dictionary, with a fully black border and confident cell intensities.
+        """
+        if self.pattern_config["pattern_id"] != "grid_board":
+            raise ValueError("marker regions require a grid_board pattern")
+        image = np.asarray(image)
+        if image.dtype != np.uint8 or image.ndim not in (2, 3) or not image.size:
+            raise ValueError("marker region image must be nonempty uint8 grayscale or BGR")
+        if image.ndim == 3 and image.shape[2] != 3:
+            raise ValueError("marker region image must be grayscale or BGR")
+        gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        quad = np.asarray(corners_px, dtype=float)
+        size = [image.shape[1], image.shape[0]]
+        if (
+            quad.shape != (4, 2)
+            or not np.isfinite(quad).all()
+            or (quad < 0).any()
+            or (quad >= size).any()
+        ):
+            raise ValueError("marker region needs four finite corners inside the image")
+        quad32 = quad.astype(np.float32)
+        if not cv2.isContourConvex(quad32) or cv2.contourArea(quad32, oriented=True) <= 0:
+            raise ValueError("marker region corners must form a convex clockwise quadrilateral")
+        dictionary = self.pattern.aruco_dict
+        border = self.pattern.border_bits
+        cells = dictionary.markerSize + 2 * border
+        result = {
+            "found": False,
+            "pattern_sha256": self.pattern_sha256,
+            "image_size": size,
+            "region_corners_px": quad.tolist(),
+            "corner_source": "provided_region",
+            "boundary_detected": False,
+            "decoded_id": None,
+            "rotation": None,
+            "rejection_reason": None,
+            "calibration_corners_accepted": False,
+            "lens_distortion_corrected": False,
+            "motion_authorized": False,
+            "maximum_bit_corrections": 0,
+        }
+        if np.linalg.norm(np.roll(quad, -1, axis=0) - quad, axis=1).min() < cells * 2:
+            result["rejection_reason"] = "insufficient_source_resolution"
+            return result
+        # Ten samples per cell; exclude its outer 20% to avoid edge interpolation.
+        width = cells * 10
+        destination = np.array([[0, 0], [width - 1, 0], [width - 1, width - 1], [0, width - 1]])
+        transform = cv2.getPerspectiveTransform(quad32, destination.astype(np.float32))
+        warped = cv2.warpPerspective(gray, transform, (width, width))
+        threshold, _ = cv2.threshold(warped, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        samples = warped.reshape(cells, 10, cells, 10).transpose(0, 2, 1, 3)[:, :, 2:8, 2:8]
+        means = samples.mean(axis=(2, 3))
+        bits = (means > threshold).astype(np.uint8)
+        agreement = ((samples > threshold) == bits[:, :, None, None]).mean(axis=(2, 3))
+        black, white = means[bits == 0], means[bits == 1]
+        contrast = float(white.min() - black.max()) if len(white) and len(black) else 0.0
+        result["quality"] = {
+            "otsu_threshold": float(threshold),
+            "minimum_white_minus_maximum_black": contrast,
+            "minimum_cell_pixel_agreement": float(agreement.min()),
+            "required_contrast": 40.0,
+            "required_cell_pixel_agreement": 0.9,
+        }
+        if contrast < 40 or agreement.min() < 0.9:
+            result["rejection_reason"] = "uncertain_cells"
+            return result
+        border_mask = np.ones((cells, cells), dtype=bool)
+        border_mask[border:-border, border:-border] = False
+        if bits[border_mask].any():
+            result["rejection_reason"] = "nonblack_border"
+            return result
+        identified, marker_id, rotation = dictionary.identify(
+            bits[border:-border, border:-border], 0
+        )
+        if not identified:
+            result["rejection_reason"] = "no_exact_dictionary_code"
+            return result
+        result.update(decoded_id=int(marker_id), rotation=int(rotation))
+        if not 0 <= marker_id < self.pattern.width * self.pattern.height:
+            result["rejection_reason"] = "code_outside_board"
+            return result
+        result["found"] = True
+        return result
+
     def observe_marker_centers(self, image):
         """Identify fully visible grid markers and their perspective centers.
 

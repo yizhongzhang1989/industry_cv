@@ -75,3 +75,20 @@ industry-cv validate-calibration /path/to/site/validation.json \
 `center_px` 是原图四角的透视对角线交点，不是四个像素的平均值；尚未校正镜头畸变。
 `board_center_m` 使用原生板几何，不能当作机器人坐标。接口不读取设备、不发出运动，
 不接受标定或证明接触；上层负责选择目标、图像来源/时效、畸变和坐标转换。
+
+## 网格标记身份
+
+`CameraCalibration.observe_marker_identities(image)` 单独回答当前图像中哪些网格标记
+仍能解码。对称交点受阴影影响时，标记编码可能仍然清晰，但对应标定角点会被原有质量
+检查拒绝。此接口保留解码器的边界四边形，不经过额外的对称交点细化或对比度检查；
+`observe()` 和 `observe_marker_centers()` 的行为及质量门槛不变。
+
+返回 `found`、`pattern_sha256`、`image_size` 和按原生 ID 排序的 `markers`；每项仅含
+`id` 和四个 `corners_px`。重复身份全部排除并列入 `ambiguous_marker_ids`，不属于本板的
+解码 ID 列入 `out_of_board_marker_ids`。裁切、自交或退化边界不输出。`found` 只表示
+至少存在一个有效身份，调用方仍须核对指定目标是否在列表中。
+
+`corner_source="decoded_marker_boundary"`、`calibration_corners_accepted=false`、
+`lens_distortion_corrected=false` 和 `motion_authorized=false` 明确其用途：边界用于
+身份观测，不能替代精密标定角点、机器人坐标或接触证据。此接口无跨帧缓存；目标遮挡或
+解码失败时不会沿用旧身份。图像时效、目标选择及独立板位姿质量由上层验证。

@@ -154,6 +154,65 @@ class CameraCalibration:
         )
         return result
 
+    def observe_marker_identities(self, image):
+        """Decode unique grid marker identities without accepting calibration corners.
+
+        A visible marker can remain decodable when a shadow invalidates an
+        adjacent symmetric calibration junction. This explicit observation
+        reports decoder boundary quadrilaterals, never calibration correspondences
+        or robot coordinates. ``observe`` and ``observe_marker_centers`` retain
+        their existing refinement and quality requirements.
+        """
+        if self.pattern_config["pattern_id"] != "grid_board":
+            raise ValueError("marker identities require a grid_board pattern")
+        detect = getattr(self.pattern, "detect_marker_corners", None)
+        if not callable(detect):
+            raise ValueError("toolkit must provide GridBoard.detect_marker_corners")
+        result = {
+            "found": False,
+            "pattern_sha256": self.pattern_sha256,
+            "image_size": [image.shape[1], image.shape[0]],
+            "markers": [],
+            "ambiguous_marker_ids": [],
+            "out_of_board_marker_ids": [],
+            "corner_source": "decoded_marker_boundary",
+            "calibration_corners_accepted": False,
+            "lens_distortion_corrected": False,
+            "motion_authorized": False,
+        }
+        found, pixels, ids = detect(image)
+        if not found:
+            return result
+        ids = np.asarray(ids)
+        pixels = np.asarray(pixels, dtype=float)
+        if ids.dtype.kind not in "iu":
+            raise ValueError("decoded marker identities must be integers")
+        ids = ids.reshape(-1)
+        if pixels.shape != (4 * len(ids), 2) or not np.isfinite(pixels).all():
+            raise ValueError("decoded marker identities and quadrilaterals disagree")
+        complete = np.asarray(self.pattern.generate_object_points()).reshape(-1, 3)
+        if len(complete) % 4:
+            raise ValueError("grid board geometry must contain four corners per marker")
+        count = len(complete) // 4
+        unique, occurrences = np.unique(ids, return_counts=True)
+        result["ambiguous_marker_ids"] = unique[occurrences > 1].tolist()
+        result["out_of_board_marker_ids"] = unique[(unique < 0) | (unique >= count)].tolist()
+        quads = pixels.reshape(-1, 4, 2)
+        for marker_id, occurrences in zip(unique, occurrences):
+            if occurrences != 1 or not 0 <= marker_id < count:
+                continue
+            quad = quads[np.flatnonzero(ids == marker_id)[0]]
+            if (
+                (quad < 0).any()
+                or (quad >= result["image_size"]).any()
+                or not cv2.isContourConvex(quad.astype(np.float32))
+                or abs(cv2.contourArea(quad.astype(np.float32))) < 1
+            ):
+                continue
+            result["markers"].append({"id": int(marker_id), "corners_px": quad.tolist()})
+        result["found"] = bool(result["markers"])
+        return result
+
     def observe_marker_centers(self, image):
         """Identify fully visible grid markers and their perspective centers.
 

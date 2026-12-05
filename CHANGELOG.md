@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 新增 `CameraCalibration.observe_marker_identities`，独立返回解码成功且无歧义的
+  网格标记身份和解码边界，排除重复及板外 ID。它不接受标定角点或授权运动；原有
+  `observe` 和 `observe_marker_centers` 的亚像素细化与对称交点质量门槛保持不变。
+
 - 新增 `GaussianCPURenderer`：显式相机的 NumPy SH0–SH3 浮点参考渲染，保留高斯
   高动态范围颜色至合成完成，避免浏览器的系数截断及提前 8 位裁剪。返回 RGB、alpha
   和来源／参数记录；有限超时、严格 PLY 校验，不启动硬件或自动接受物理孪生。

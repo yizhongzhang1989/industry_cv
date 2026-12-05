@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Gaussian camera renderer</title>
+<style>html,body{margin:0;background:black}#scene{position:relative;overflow:hidden}</style>
+<script type="importmap">{"imports":{"three":"./three.module.js"}}</script>
+<div id="scene"></div>
+<script type="module">
+// Dynamic imports below keep module-load failures visible through the public status.
+const api = {status: 'loading', error: null};
+window.gaussianCameraRenderer = api;
+let busy = false;
+let initialized = false;
+let sequence = 0;
+api.render = async () => { throw new Error('Renderer is not ready'); };
+
+function matrix(value, rows, cols, name) {
+  if (!Array.isArray(value) || value.length !== rows || value.some(row =>
+      !Array.isArray(row) || row.length !== cols || row.some(x =>
+        typeof x !== 'number' || !Number.isFinite(x)))) {
+    throw new Error(`${name} must be a finite ${rows}x${cols} matrix`);
+  }
+  return value.map(row => [...row]);
+}
+function validate(request) {
+  const K = matrix(request?.camera_matrix, 3, 3, 'camera_matrix');
+  const T = matrix(request?.camera_to_world, 4, 4, 'camera_to_world');
+  if (K[0][0] <= 0 || K[1][1] <= 0 || Math.abs(K[0][1]) > 1e-10 ||
+      Math.abs(K[1][0]) > 1e-10 || K[2].some((x, i) => Math.abs(x - [0,0,1][i]) > 1e-10)) {
+    throw new Error('camera_matrix requires positive focal lengths and zero skew');
+  }
+  if (T[3].some((x, i) => Math.abs(x - [0,0,0,1][i]) > 1e-8)) {
+    throw new Error('camera_to_world must have homogeneous last row');
+  }
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+    const dot = T[0][i]*T[0][j] + T[1][i]*T[1][j] + T[2][i]*T[2][j];
+    if (Math.abs(dot - (i === j ? 1 : 0)) > 1e-6) {
+      throw new Error('camera_to_world rotation must be orthonormal without scale');
+    }
+  }
+  const det = T[0][0]*(T[1][1]*T[2][2]-T[1][2]*T[2][1]) -
+    T[0][1]*(T[1][0]*T[2][2]-T[1][2]*T[2][0]) +
+    T[0][2]*(T[1][0]*T[2][1]-T[1][1]*T[2][0]);
+  if (Math.abs(det - 1) > 1e-6) throw new Error('camera_to_world must be right-handed');
+  return {K, T};
+}
+
+try {
+  const THREE = await import('./three.module.js');
+  const GS = await import('./gaussian-splats-3d.module.js');
+  const response = await fetch('./camera.json');
+  if (!response.ok) throw new Error(`camera.json: HTTP ${response.status}`);
+  const info = await response.json();
+  if (info.schema_version !== 1 || info.status !== 'exported') throw new Error('Invalid export');
+  const [width, height] = info.image_size;
+  const root = document.getElementById('scene');
+  root.style.width = `${width}px`;
+  root.style.height = `${height}px`;
+  const camera = new THREE.PerspectiveCamera();
+  camera.near = info.near;
+  camera.far = info.far;
+  const capture = document.createElement('canvas');
+  capture.width = width;
+  capture.height = height;
+  const pixels = capture.getContext('2d', {alpha: false});
+  if (!pixels) throw new Error('PNG composition context unavailable');
+  const viewer = new GS.Viewer({
+    rootElement: root, camera, useBuiltInControls: false, selfDrivenMode: false,
+    sceneRevealMode: GS.SceneRevealMode.Instant, sharedMemoryForWorkers: false,
+    gpuAcceleratedSort: false, sphericalHarmonicsDegree: info.spherical_harmonics_degree,
+    antialiased: info.antialiased, ignoreDevicePixelRatio: true,
+  });
+  api.render = async request => {
+    if (!initialized || api.status === 'failed') throw new Error('Renderer is not ready');
+    if (busy) throw new Error('Concurrent render calls are not supported');
+    // Validate the entire request before mutating camera or renderer state.
+    const {K, T} = validate(request);
+    busy = true;
+    try {
+      if (viewer.sortPromise) await viewer.sortPromise;
+      const n = info.near, f = info.far;
+      // Raster centers are half-integers: convert OpenCV principal point exactly once.
+      const cx = K[0][2] + 0.5, cy = K[1][2] + 0.5;
+      // GaussianSplats3D also uses camera.fov for coarse node culling. Cover
+      // both shifted pinhole axes conservatively without replacing our projection.
+      camera.aspect = width / height;
+      const tanHalfY = Math.max(Math.abs(cy), Math.abs(height-cy)) / K[1][1];
+      const tanHalfX = Math.max(Math.abs(cx), Math.abs(width-cx)) / K[0][0];
+      camera.fov = 2 * Math.atan(Math.max(tanHalfY, tanHalfX / camera.aspect)) * 180 / Math.PI;
+      camera.projectionMatrix.set(
+        2*K[0][0]/width, 0, 1-2*cx/width, 0,
+        0, 2*K[1][1]/height, 2*cy/height-1, 0,
+        0, 0, -(f+n)/(f-n), -2*f*n/(f-n),
+        0, 0, -1, 0);
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+      // OpenCV camera to OpenGL camera: retain x, reverse y and z.
+      const glPose = new THREE.Matrix4().set(...T.flat());
+      glPose.multiply(new THREE.Matrix4().makeScale(1, -1, -1));
+      glPose.decompose(camera.position, camera.quaternion, camera.scale);
+      camera.updateMatrixWorld(true);
+      await viewer.runSplatSort(true, true);
+      if (viewer.sortPromise) await viewer.sortPromise;
+      viewer.updateForRendererSizeChanges();
+      viewer.updateSplatMesh();
+      viewer.render();
+      const canvas = viewer.renderer.domElement;
+      if (canvas.width !== width || canvas.height !== height) {
+        throw new Error('Rendered dimensions differ from requested image_size');
+      }
+      // Return opaque black-background pixels, matching the page. Decoding the
+      // transparent WebGL canvas as RGB alone would discard its alpha channel.
+      pixels.fillStyle = 'black';
+      pixels.fillRect(0, 0, width, height);
+      pixels.drawImage(canvas, 0, 0);
+      const png = capture.toDataURL('image/png');
+      if (!png.startsWith('data:image/png;base64,')) throw new Error('PNG capture failed');
+      sequence += 1;
+      return {sequence, image_size: [width, height], camera_matrix: K, camera_to_world: T,
+        png_data_url: png};
+    } catch (error) {
+      api.status = 'failed';
+      api.error = String(error);
+      throw error;
+    } finally {
+      busy = false;
+    }
+  };
+  await viewer.addSplatScene('./model.ply', {
+    splatAlphaRemovalThreshold: info.splat_alpha_removal_threshold, showLoadingUI: false,
+  });
+  // addSplatScene resolves after sorting, but its spatial tree builds separately.
+  // Wait for that tree so initial and later views use the same node selection.
+  if (!viewer.splatMesh.getSplatTree()) {
+    await new Promise(resolve => viewer.splatMesh.onSplatTreeReady(resolve));
+  }
+  initialized = true;
+  await api.render({camera_matrix: info.camera_matrix, camera_to_world: info.camera_to_world});
+  api.status = 'ready';
+} catch (error) {
+  api.status = 'failed';
+  api.error = String(error);
+  console.error(error);
+}
+</script>
+</html>

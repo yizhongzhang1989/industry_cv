@@ -34,6 +34,10 @@ from industry_cv import load_profile
 from industry_cv import CalibrationView, CameraCalibration, evaluate_corner_visits
 from industry_cv import reconstruct_scene, export_gaussian_dataset, train_gaussian_splats
 from industry_cv import export_gaussian_viewer, export_known_scene
+from industry_cv import export_gaussian_camera_renderer
+from importlib.resources import files
+assert callable(export_gaussian_camera_renderer)
+assert files("industry_cv").joinpath("profiles/reconstruction/gaussian_camera.html").is_file()
 assert callable(export_known_scene)
 from industry_cv import evaluate_rendered_views
 assert callable(evaluate_rendered_views)

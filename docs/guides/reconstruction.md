@@ -57,6 +57,61 @@ GaussianSplats3D 的 `gaussian-splats-3d.module.js`；库不下载或启动服�
 后打开页面，可旋转、缩放和恢复视角。页面只包含导出的模型及查看资源，不暴露采图配置。
 
 所有输出目录必须是新目录，失败会留下明确状态，不能用上一次模型覆盖失败。
+
+## 按相机位姿逐帧渲染
+
+`export_gaussian_camera_renderer()` 用于调用方控制的视觉仿真实验，与交互预览独立：
+
+```python
+from industry_cv import export_gaussian_camera_renderer
+
+page = export_gaussian_camera_renderer(
+    "runs/training/exports/export_3000.ply", "runs/camera-renderer",
+    assets="viewer-assets",
+    camera_matrix=[[500, 0, 319.5], [0, 500, 239.5], [0, 0, 1]],
+    camera_to_world=[[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+    image_size=(640, 480),
+)
+```
+
+上述相机仅示范参数格式，调用方必须提供模型坐标中的实际相机。内参使用 OpenCV
+整数像素中心，图像已去畸变，不支持非零 skew；COLMAP 内参需先将主点减去 0.5。
+`camera_to_world` 将相机 x 右、y 下、z 前映射到 PLY 世界坐标，必须是无缩放的右手
+刚体变换；相似变换中的尺度应先用于相机中心换算，不能放入旋转矩阵。
+平移、`near`（默认 0.001）、`far`（默认 1000）使用模型世界的长度单位，不隐含米制。
+图像尺寸固定为 `(width, height)`，每维整数 1–4096，与浏览器窗口和设备像素比无关。
+
+调用方显式启动本地 HTTP 服务及浏览器后，等待
+`window.gaussianCameraRenderer.status` 变为 `ready` 或 `failed`；失败原因在 `error`。
+模块加载失败也通过此状态报告。就绪时页面已渲染初始相机，之后顺序调用：
+
+```javascript
+const frame = await window.gaussianCameraRenderer.render({
+  camera_matrix: nextIntrinsics,
+  camera_to_world: nextCameraToWorld,
+});
+// frame: sequence, image_size, camera_matrix, camera_to_world, png_data_url
+```
+
+每次请求校验全部相机数据、强制完成深度排序后渲染，再同步读取 PNG data URL。
+首次就绪还等待场景空间索引完成，避免初始和后续视角使用不同的节点选择。
+返回 PNG 为不透明黑底，已合成 WebGL 透明度；可直接解码为 RGB。
+初始图像序号为 1，后续成功请求递增；非法参数或并发请求拒绝且不改相机。
+渲染执行失败会将状态置为 `failed`，该页面不再接受新帧。没有持续动画或自动重试；
+调用方负责超时、浏览器/服务生命周期、帧保存，以及是否暂停自己的物理模拟。
+Python 导出只写文件，不自带 Playwright 或服务器依赖；`camera.json` 的 `exported`
+仅表示文件已导出，尚不证明浏览器能加载所提供的模块。
+
+页面使用 Three.js 和 GaussianSplats3D 的 Viewer、完整排序及外部相机接口；调用方提供
+兼容模块并保存版本，导出清单记录两个模块和 PLY 的 SHA256。球谐阶数可选 0、1、2，
+默认 2；高阶训练模型在该查看器中截断，因此不能用此渲染替代原训练器的外观验收。
+`antialiased=False` 默认关闭查看器额外抗锯齿，避免给标准 Gaussian 参数重复补偿；
+如训练模型采用对应抗锯齿定义，应由调用方明确选择并验证。透明度剔除阈值固定为 1。
+模型不包含的工具/机器人遮挡、碰撞体、摩擦或动力学不会由此接口补出；
+米制尺度、标定、覆盖和机器人碰撞几何的验收标志始终为 false。
+
+## 数据与验收边界
+
 `SINGLE` 适用于一个固定焦点相机；多相机可按子目录组织并选择 `PER_FOLDER`，不要把
 不同镜头或变焦前后的图片作为同一内参。原图需要重叠、纹理、清晰度及视差，纯平面、
 重复孔阵列和反光可能产生错误配准，即使程序成功输出也需要检查。

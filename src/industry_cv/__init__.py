@@ -31,6 +31,7 @@ from .pipelines.known_scene import export_known_scene
 from .pipelines.gaussian_splatting import train_gaussian_splats
 from .pipelines.render_evaluation import evaluate_rendered_views
 from .scene_viewer import export_gaussian_viewer
+from .gaussian_camera_renderer import export_gaussian_camera_renderer
 
 # Preserve the original public name; the canonical name now states the pipeline's scope.
 VisionPipeline = ButtonBatteryPipeline
@@ -66,6 +67,7 @@ __all__ = [
     "train_gaussian_splats",
     "evaluate_rendered_views",
     "export_gaussian_viewer",
+    "export_gaussian_camera_renderer",
     "list_profiles",
     "load_profile",
 ]

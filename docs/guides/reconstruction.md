@@ -133,6 +133,25 @@ Python 导出只写文件，不自带 Playwright 或服务器依赖；`camera.js
 初值复制为本次 `brush-input/init.ply`，保存源路径、字节哈希、Gaussian 数量及来源声明，
 不改动原模型。数据集根目录已有 `init.ply` 时仍拒绝，避免产生隐式或歧义的初值选择。
 
+可选 `regularization` 对象只接受 `opac_loss_weight`、`scale_loss_weight`（有限数值
+0–1）及 `aux_loss_time`（有限数值 0–2），布尔值和未知键拒绝；省略的键不向进程
+传参，继续使用调用方 Brush 可执行文件的默认值。显式覆盖项保存在
+`training.json.regularization`，失败记录也保留；不改写旧训练记录。
+
+Brush 0.3.0 的默认辅助损失时段是 0.9，其实际系数为
+`clamp(aux_loss_time - iter / total_steps, 0, 1)`。因此 `start_step / steps >= 0.9`
+的后期训练默认不再施加尺度和透明度正则；调度不会因新建优化器而重新开始。
+例如显式 `regularization={"aux_loss_time": 2.0}` 会让该版本在整个全局训练区间
+保持系数 1；`1.0` 则在最终步附近衰减至零。调用方应事先声明选择并重新验证质量，
+不能把开启正则化当作物理尺度或几何验收。公式及默认值依据
+[上游固定版本](https://github.com/ArthurBrussee/brush/blob/3edecbb2fe79d3e2c87eeab85b15e0b1dd10d486/crates/brush-train/src/train.rs#L142)，
+其他可执行文件版本的语义由调用方核对。
+
+Brush 0.3.0 的图像尺寸探测会先精确读取 16387 字节；编码后更小的图像可能以
+`early eof` 失败，即使它们是合法 PNG。该上游限制与正则参数无关，库保留实际退出
+码及日志，不自动给图像补字节、增加噪声或更换验收图。微型合成接口测试应明确
+记录其图像生成方式，实物重建仍使用真实采集输入。
+
 训练前在输出目录的 `brush-input/` 复制一个只含当前模型的输入集，按原始名称排序，
 改用唯一的平铺 `view000000.png` 等名称。Brush 0.3 的遮罩搜索及留出图保存不保留
 多相机子目录，直接使用同名 `camera-a/frame.png`、`camera-b/frame.png` 会漏掉遮罩

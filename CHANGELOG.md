@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `train_gaussian_splats` 增加显式、校验并记录的 `regularization` 覆盖项；未指定时
+  不改变上游默认参数。说明后期调度偏移可能使默认辅助损失不再生效，保持新优化器
+  与物理质量验收的区别。
+
 - 新增 `export_gaussian_camera_renderer`：显式 OpenCV 内参和相机到世界刚体变换，
   导出可逐帧调用的 Gaussian 页面；每次等待完整排序，返回指定尺寸的 PNG。
   打包页面资源、记录模型/查看器哈希，默认关闭额外抗锯齿；不启动浏览器、服务或硬件。

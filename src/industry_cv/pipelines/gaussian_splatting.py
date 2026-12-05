@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -125,6 +126,7 @@ def train_gaussian_splats(
     initial_gaussians=None,
     start_step=0,
     initialization_provenance=None,
+    regularization=None,
 ):
     """Train with a caller-provided Brush executable; no downloads or shell commands.
 
@@ -135,6 +137,10 @@ def train_gaussian_splats(
     caller-supplied provenance. ``start_step`` offsets the schedule and ``steps``
     is its exclusive end, not a count of additional updates. Optimizer and random
     state are new; this is not an exact continuation of the original training.
+    ``regularization`` explicitly overrides Brush's ``opac_loss_weight``,
+    ``scale_loss_weight`` (0..1), or ``aux_loss_time`` (0..2). Omitted keys
+    preserve executable defaults. Its schedule uses the global step/steps ratio,
+    including ``start_step``; it is not restarted at the beginning of this call.
     """
     import pycolmap
 
@@ -151,6 +157,25 @@ def train_gaussian_splats(
         raise ValueError("refine_every must be a positive integer or None")
     if type(start_step) is not int or not 0 <= start_step < steps:
         raise ValueError("start_step must be an integer within [0, steps)")
+    regularization_limits = {
+        "opac_loss_weight": 1.0,
+        "scale_loss_weight": 1.0,
+        "aux_loss_time": 2.0,
+    }
+    if regularization is None:
+        regularization = {}
+    if not isinstance(regularization, dict) or regularization.keys() - regularization_limits.keys():
+        raise ValueError("regularization must contain only supported Brush loss options")
+    for key, value in regularization.items():
+        if (
+            type(value) not in (int, float)
+            or not 0 <= value <= regularization_limits[key]
+            or not math.isfinite(value)
+        ):
+            raise ValueError(
+                f"regularization {key} must be finite within [0, {regularization_limits[key]}]"
+            )
+    regularization = {key: float(value) for key, value in regularization.items()}
     initialization = None
     initial_data = None
     if initial_gaussians is None:
@@ -214,6 +239,9 @@ def train_gaussian_splats(
         command.extend(["--refine-every", str(refine_every)])
     if start_step:
         command.extend(["--start-iter", str(start_step)])
+    for key in regularization_limits:
+        if key in regularization:
+            command.extend(["--" + key.replace("_", "-"), str(regularization[key])])
     record = {
         "status": "starting",
         "command": command,
@@ -221,6 +249,7 @@ def train_gaussian_splats(
         "start_step": start_step,
         "updates_requested": steps - start_step,
         "initialization": initialization,
+        "regularization": regularization,
         "input_views": names,
         "renderer_dataset": "brush-input",
         "dataset_sha256": {

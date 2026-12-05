@@ -311,6 +311,10 @@ def test_explicit_gaussian_seed_is_copied_with_identity_and_fresh_optimizer(tmp_
     )
     assert seed.read_bytes() == original and not (dataset / "init.ply").exists()
     assert record["status"] == "trained" and record["updates_requested"] == 300
+    assert record["regularization"] == {}
+    assert not {"--opac-loss-weight", "--scale-loss-weight", "--aux-loss-time"}.intersection(
+        record["command"]
+    )
     init = record["initialization"]
     assert init["sha256"] == hashlib.sha256(original).hexdigest()
     assert init["gaussians"] == 1 and not init["optimizer_state_restored"]
@@ -355,5 +359,64 @@ def test_invalid_gaussian_initialization_never_starts_training(tmp_path, monkeyp
     with pytest.raises(ValueError):
         train_gaussian_splats(
             dataset, tmp_path / "run", executable=executable, steps=2, eval_split_every=2, **options
+        )
+    assert not (tmp_path / "run").exists()
+
+
+def test_regularization_overrides_are_recorded_even_when_trainer_fails(tmp_path):
+    dataset, executable = nested_dataset(tmp_path)
+    seed = gaussian_seed(tmp_path / "previous.ply")
+    options = {"scale_loss_weight": 1e-6, "opac_loss_weight": 0, "aux_loss_time": 2}
+    with pytest.raises(RuntimeError, match="exited with 7"):
+        train_gaussian_splats(
+            dataset,
+            tmp_path / "run",
+            executable=executable,
+            steps=100,
+            start_step=95,
+            initial_gaussians=seed,
+            initialization_provenance={"source": "test"},
+            regularization=options,
+            eval_split_every=2,
+        )
+    record = json.loads((tmp_path / "run/training.json").read_text())
+    assert record["regularization"] == options
+    assert record["updates_requested"] == 5 and record["status"] == "failed"
+    command = record["command"]
+    for key, value in options.items():
+        flag = "--" + key.replace("_", "-")
+        assert command.count(flag) == 1 and float(command[command.index(flag) + 1]) == value
+    assert options == {"scale_loss_weight": 1e-6, "opac_loss_weight": 0, "aux_loss_time": 2}
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        [],
+        {"unknown": 1},
+        {"scale_loss_weight": True},
+        {"opac_loss_weight": "0"},
+        {"scale_loss_weight": float("nan")},
+        {"scale_loss_weight": 10**1000},
+        {"opac_loss_weight": float("inf")},
+        {"scale_loss_weight": -1e-6},
+        {"scale_loss_weight": 1.1},
+        {"aux_loss_time": -0.1},
+        {"aux_loss_time": 2.1},
+    ],
+)
+def test_invalid_regularization_never_creates_output_or_starts_process(
+    tmp_path, monkeypatch, options
+):
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid regularization started training")
+
+    monkeypatch.setattr("industry_cv.pipelines.gaussian_splatting.subprocess.Popen", forbidden)
+    with pytest.raises(ValueError, match="regularization"):
+        train_gaussian_splats(
+            tmp_path / "absent-dataset",
+            tmp_path / "run",
+            executable=tmp_path / "absent-trainer",
+            regularization=options,
         )
     assert not (tmp_path / "run").exists()

@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 
 import cv2
 import numpy as np
@@ -124,3 +125,36 @@ def test_insufficient_source_resolution_cannot_be_fixed_by_upsampling():
     result = calibration.decode_marker_region(image, corners / 10)
     assert not result["found"]
     assert result["rejection_reason"] == "insufficient_source_resolution"
+    assert "cell_evidence" not in result
+
+
+@pytest.mark.parametrize("rotation", range(4))
+def test_uncertain_cell_evidence_follows_the_proposal_without_repair(rotation):
+    calibration, image, corners = fixture()
+    image[82:90, 82:98] = 255 - image[82:90, 82:98]
+    result = calibration.decode_marker_region(image, np.roll(corners, rotation, axis=0))
+    assert not result["found"] and result["decoded_id"] is None
+    assert result["rejection_reason"] == "uncertain_cells"
+    evidence = json.loads(json.dumps(result))["cell_evidence"]
+    expected = [(2, 2), (2, 7), (7, 7), (7, 2)][rotation]
+    assert evidence["uncertain_cells"] == [list(expected)]
+    assert evidence["pixel_agreement"][expected[0]][expected[1]] < 0.9
+    assert evidence["coordinate_frame"] == "rectified_proposed_region"
+    assert evidence["grid_size"] == 10 and evidence["border_bits"] == 2
+    assert evidence["samples_per_cell"] == 36
+    assert np.asarray(evidence["mean_intensity"]).shape == (10, 10)
+    assert not result["motion_authorized"] and result["maximum_bit_corrections"] == 0
+
+
+def test_border_and_contrast_evidence_preserve_distinct_rejections():
+    calibration, image, corners = fixture()
+    image[50:66, 50:66] = 255
+    result = calibration.decode_marker_region(image, corners)
+    assert not result["found"] and result["rejection_reason"] == "nonblack_border"
+    assert result["cell_evidence"]["nonblack_border_cells"] == [[0, 0]]
+    assert result["cell_evidence"]["uncertain_cells"] == []
+    assert result["cell_evidence"]["contrast_passed"]
+    image = (image.astype(float) / 255 * 20 + 100).astype(np.uint8)
+    result = calibration.decode_marker_region(image, corners)
+    assert not result["found"] and result["rejection_reason"] == "uncertain_cells"
+    assert not result["cell_evidence"]["contrast_passed"]

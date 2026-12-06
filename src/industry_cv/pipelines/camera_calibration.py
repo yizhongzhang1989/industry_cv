@@ -221,6 +221,8 @@ class CameraCalibration:
         boundaries or calibration correspondences. No expected ID is accepted:
         the observed bits must exactly identify a code in the configured
         dictionary, with a fully black border and confident cell intensities.
+        ``cell_evidence`` reports thresholded samples in the rectified proposal,
+        including rejected cells. These samples are not corrected code bits.
         """
         if self.pattern_config["pattern_id"] != "grid_board":
             raise ValueError("marker regions require a grid_board pattern")
@@ -282,11 +284,25 @@ class CameraCalibration:
             "required_contrast": 40.0,
             "required_cell_pixel_agreement": 0.9,
         }
+        border_mask = np.ones((cells, cells), dtype=bool)
+        border_mask[border:-border, border:-border] = False
+        result["cell_evidence"] = {
+            "coordinate_frame": "rectified_proposed_region",
+            "index_order": "row_column",
+            "grid_size": cells,
+            "border_bits": border,
+            "samples_per_cell": 36,
+            "mean_intensity": means.tolist(),
+            "sampled_binary_values": bits.tolist(),
+            "pixel_agreement": agreement.tolist(),
+            "uncertain_cells": np.argwhere(agreement < 0.9).tolist(),
+            "nonblack_border_cells": np.argwhere(border_mask & (bits != 0)).tolist(),
+            "contrast_passed": contrast >= 40,
+            "scope": "Observed samples only; no bit repair, detected boundary or motion authorization",
+        }
         if contrast < 40 or agreement.min() < 0.9:
             result["rejection_reason"] = "uncertain_cells"
             return result
-        border_mask = np.ones((cells, cells), dtype=bool)
-        border_mask[border:-border, border:-border] = False
         if bits[border_mask].any():
             result["rejection_reason"] = "nonblack_border"
             return result

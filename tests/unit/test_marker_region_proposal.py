@@ -161,15 +161,26 @@ def test_target_outside_image_is_rejected_even_if_other_corners_fit(scene):
         propose(marker_id=2, maximum_reprojection_rms_px=1)
 
 
-def test_actual_board_detection_supplies_the_proposal():
+@pytest.mark.parametrize("border_bits", [1, 2])
+@pytest.mark.parametrize("dictionary_id", [cv2.aruco.DICT_6X6_250, cv2.aruco.DICT_APRILTAG_36h11])
+def test_actual_board_detection_supplies_the_proposal(border_bits, dictionary_id):
     calibration = CameraCalibration(
         TOOLKIT,
         {
             "pattern_id": "grid_board",
-            "parameters": {"width": 3, "height": 3, "marker_size": 0.02, "marker_spacing": 0.005},
+            "parameters": {
+                "width": 3,
+                "height": 3,
+                "marker_size": 0.02,
+                "marker_spacing": 0.005,
+                "dictionary_id": dictionary_id,
+                "border_bits": border_bits,
+            },
         },
     )
-    image = calibration.pattern.grid_board.generateImage((700, 700), marginSize=70)
+    image = calibration.pattern.grid_board.generateImage(
+        (700, 700), marginSize=70, borderBits=border_bits
+    )
     k = np.array([[800.0, 0, 350], [0, 800, 350], [0, 0, 1]])
     result = calibration.propose_marker_region(
         image, 4, k, np.zeros(5), minimum_corners=24, maximum_reprojection_rms_px=1

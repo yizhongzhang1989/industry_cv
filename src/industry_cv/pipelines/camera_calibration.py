@@ -319,6 +319,74 @@ class CameraCalibration:
         result["found"] = True
         return result
 
+    def inspect_marker_region_codes(self, image, corners_px):
+        """Compare reliable region samples with every dictionary code/rotation.
+
+        The unchanged strict result is retained. Uncertain data cells provide no
+        information; they are never filled or corrected. A unique compatible
+        candidate is evidence about the sampled cells, not complete marker
+        detection, accepted partial identity, or permission to move a robot.
+        Border contradictions and all original quality failures remain visible.
+        """
+        strict = self.decode_marker_region(image, corners_px)
+        result = {
+            "strict_decode": strict,
+            "analysis_available": False,
+            "unique_compatible_candidate": None,
+            "partial_identity_accepted": False,
+            "code_bits_repaired": False,
+            "motion_authorized": False,
+            "scope": "Observed-cell dictionary compatibility; no complete detection or identity acceptance",
+        }
+        evidence = strict.get("cell_evidence")
+        if evidence is None:
+            result["unavailable_reason"] = strict["rejection_reason"]
+            return result
+        border = evidence["border_bits"]
+        bits = np.asarray(evidence["sampled_binary_values"])[border:-border, border:-border]
+        means = np.asarray(evidence["mean_intensity"])[border:-border, border:-border]
+        known = (
+            np.asarray(evidence["pixel_agreement"])[border:-border, border:-border]
+            >= strict["quality"]["required_cell_pixel_agreement"]
+        )
+        dictionary = self.pattern.aruco_dict
+        size = dictionary.markerSize
+        # Include codes outside the configured board, so board membership cannot
+        # manufacture a unique match. Rotations are independent candidates.
+        codes = [
+            cv2.aruco.generateImageMarker(dictionary, i, size + 2, borderBits=1)[1:-1, 1:-1] // 255
+            for i in range(len(dictionary.bytesList))
+        ]
+        candidates = np.asarray([np.rot90(code, r) for code in codes for r in range(4)])
+        distances = ((candidates != bits) & known).sum(axis=(1, 2))
+        exact = np.flatnonzero(distances == 0)
+        ordered = np.sort(distances)
+        white, black = means[known & (bits == 1)], means[known & (bits == 0)]
+        contrast = float(white.min() - black.max()) if white.size and black.size else None
+        result.update(
+            analysis_available=True,
+            total_data_cells=int(bits.size),
+            known_data_cells=int(known.sum()),
+            unknown_data_cells=np.argwhere(~known).tolist(),
+            known_cell_contrast=contrast,
+            known_cell_contrast_passed=(
+                contrast is not None and contrast >= strict["quality"]["required_contrast"]
+            ),
+            dictionary_candidate_count=len(candidates),
+            zero_mismatch_candidate_count=int(len(exact)),
+            minimum_mismatch_count=int(ordered[0]),
+            second_candidate_mismatch_count=int(ordered[1]),
+            candidate_margin_bits=int(ordered[1] - ordered[0]),
+        )
+        if len(exact) == 1:
+            marker_id, rotation = divmod(int(exact[0]), 4)
+            result["unique_compatible_candidate"] = {
+                "id": marker_id,
+                "rotation_ccw_quarter_turns": rotation,
+                "in_configured_board": 0 <= marker_id < self.pattern.width * self.pattern.height,
+            }
+        return result
+
     def observe_marker_centers(self, image):
         """Identify fully visible grid markers and their perspective centers.
 

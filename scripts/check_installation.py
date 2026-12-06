@@ -48,6 +48,7 @@ from industry_cv import USBCamera, USBCameraConfig, restore_calibration_report
 assert callable(restore_calibration_report)
 assert hasattr(CameraCalibration, "observe")
 assert hasattr(CameraCalibration, "observe_marker_centers")
+assert hasattr(CameraCalibration, "inspect_marker_region_codes")
 camera = USBCamera(USBCameraConfig(0))
 camera.close()  # Construction/closing an unopened source must not open a device.
 assert "site-packages" in Path(industry_cv.__file__).parts, industry_cv.__file__

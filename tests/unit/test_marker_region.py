@@ -158,3 +158,76 @@ def test_border_and_contrast_evidence_preserve_distinct_rejections():
     result = calibration.decode_marker_region(image, corners)
     assert not result["found"] and result["rejection_reason"] == "uncertain_cells"
     assert not result["cell_evidence"]["contrast_passed"]
+
+
+@pytest.mark.parametrize("rotation", range(4))
+def test_partial_code_compatibility_keeps_strict_failure_and_actual_rotation(rotation):
+    calibration, image, corners = fixture()
+    image[82:90, 82:98] = 255 - image[82:90, 82:98]
+    corners = np.roll(corners, rotation, axis=0)
+    strict = calibration.decode_marker_region(image, corners)
+    result = calibration.inspect_marker_region_codes(image, corners)
+    assert result["strict_decode"] == strict and not strict["found"]
+    assert result["known_data_cells"] == 35 and result["total_data_cells"] == 36
+    assert result["zero_mismatch_candidate_count"] == 1
+    candidate = result["unique_compatible_candidate"]
+    assert candidate["id"] == 4 and candidate["in_configured_board"]
+    assert candidate["rotation_ccw_quarter_turns"] == (-rotation) % 4
+    assert result["candidate_margin_bits"] >= 1
+    assert result["known_cell_contrast_passed"]
+    assert not result["partial_identity_accepted"]
+    assert not result["motion_authorized"] and not result["code_bits_repaired"]
+    json.dumps(result)
+
+
+def test_partial_analysis_does_not_correct_a_confident_wrong_bit():
+    calibration, image, corners = fixture()
+    image[82:98, 82:98] = 255 - image[82:98, 82:98]
+    result = calibration.inspect_marker_region_codes(image, corners)
+    assert result["known_data_cells"] == 36
+    assert result["minimum_mismatch_count"] == 1
+    assert result["zero_mismatch_candidate_count"] == 0
+    assert result["unique_compatible_candidate"] is None
+    assert not result["code_bits_repaired"] and not result["strict_decode"]["found"]
+
+
+def test_partial_analysis_does_not_filter_dictionary_to_expected_board_ids():
+    calibration, image, corners = fixture(marker_id=20)
+    result = calibration.inspect_marker_region_codes(image, corners)
+    assert result["unique_compatible_candidate"]["id"] == 20
+    assert not result["unique_compatible_candidate"]["in_configured_board"]
+    assert result["strict_decode"]["rejection_reason"] == "code_outside_board"
+    assert not result["partial_identity_accepted"]
+
+
+def test_ambiguous_unknown_cells_do_not_produce_an_identity():
+    calibration, image, corners = fixture()
+    for row in range(2, 8):
+        for col in range(2, 8):
+            y, x = 50 + row * 16, 50 + col * 16
+            image[y : y + 8, x : x + 16] = 255 - image[y : y + 8, x : x + 16]
+    result = calibration.inspect_marker_region_codes(image, corners)
+    assert result["known_data_cells"] == 0 and len(result["unknown_data_cells"]) == 36
+    assert result["zero_mismatch_candidate_count"] == result["dictionary_candidate_count"]
+    assert result["unique_compatible_candidate"] is None
+    assert result["candidate_margin_bits"] == 0 and result["known_cell_contrast"] is None
+    assert not result["known_cell_contrast_passed"] and not result["partial_identity_accepted"]
+
+
+def test_candidate_compatibility_does_not_hide_low_contrast_or_border_failure():
+    calibration, image, corners = fixture()
+    image[50:66, 50:66] = 255
+    image = (image.astype(float) / 255 * 20 + 100).astype(np.uint8)
+    result = calibration.inspect_marker_region_codes(image, corners)
+    assert result["unique_compatible_candidate"]["id"] == 4
+    assert not result["known_cell_contrast_passed"]
+    assert result["strict_decode"]["cell_evidence"]["nonblack_border_cells"] == [[0, 0]]
+    assert not result["strict_decode"]["found"] and not result["partial_identity_accepted"]
+
+
+def test_no_partial_analysis_without_original_sampling_resolution():
+    calibration, image, corners = fixture()
+    result = calibration.inspect_marker_region_codes(cv2.resize(image, (26, 26)), corners / 10)
+    assert not result["analysis_available"]
+    assert result["unavailable_reason"] == "insufficient_source_resolution"
+    assert result["unique_compatible_candidate"] is None

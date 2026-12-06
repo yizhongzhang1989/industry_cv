@@ -1,5 +1,28 @@
 # 标记区域的直接识别与部分采样证据
 
+`CameraCalibration.propose_marker_region(image, marker_id, camera_matrix, distortion,
+minimum_corners=..., maximum_reprojection_rms_px=...)` 从**传入图像重新检测**原生板
+角点，排除目标的四个角点后，以剩余全部对应求解 PnP，再投影目标的原生几何。
+两个质量限制都是必填的关键字参数；角点数量在排除目标之后计算，不按残差挑选点。
+该方法校验完整板中的角点身份、物理几何、图像尺寸与范围，拒绝超限残差、相机后方
+或图像外的目标，以及非顺时针凸四边形。目标本身可以不可见。
+
+返回 `region_corners_px`、`excluded_target_corner_indices`、`source_corner_indices`、
+本帧 `board_observation` 和 `board_pose`（含全部拟合点残差），并记录调用方限制。
+`marker_id` 只选择要投影的板区域，不能作为该图像已识别出的身份；
+`target_identity_decoded` 和 `boundary_detected` 始终为 `False`。
+投影允许超出可见角点的凸包，因此小的拟合残差不保证目标区域的投影精度，也不验收
+相机模型。调用方负责内参来源、图像时效、遮挡、独立投影验证和任务条件。
+
+```python
+proposal = calibration.propose_marker_region(
+    image, marker_id, camera_matrix, distortion,
+    minimum_corners=minimum_corners,
+    maximum_reprojection_rms_px=maximum_reprojection_rms_px,
+)
+evidence = calibration.inspect_marker_region_codes(image, proposal["region_corners_px"])
+```
+
 `CameraCalibration.decode_marker_region(image, corners_px)` 在调用方提供的顺时针
 四边形内读取码元。四边形起点可循环变化；它是区域提案，不是已经检测出的边界。
 严格识别要求全部码元的一致性、对比度、完整黑边及字典零误码匹配。该方法不接收

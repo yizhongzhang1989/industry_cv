@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 
 from ..geometry.rigid import rigid_transform
+from ..geometry.board_observation import estimate_board_pose
 
 _IMPORT_LOCK = threading.RLock()
 
@@ -212,6 +213,130 @@ class CameraCalibration:
             result["markers"].append({"id": int(marker_id), "corners_px": quad.tolist()})
         result["found"] = bool(result["markers"])
         return result
+
+    def propose_marker_region(
+        self,
+        image,
+        marker_id,
+        camera_matrix,
+        distortion,
+        *,
+        minimum_corners,
+        maximum_reprojection_rms_px,
+    ):
+        """Project a grid marker using other native corners detected in this image.
+
+        The target's four corners never participate in PnP, even when visible.
+        All other detected corners participate, without residual-based selection.
+        Limits and intrinsics provenance belong to the caller. A good residual
+        neither identifies the target nor validates the camera or projected boundary.
+        """
+        if self.pattern_config["pattern_id"] != "grid_board":
+            raise ValueError("marker region proposals require a grid_board pattern")
+        complete = np.asarray(self.pattern.generate_object_points(), dtype=float).reshape(-1, 3)
+        if (
+            not len(complete)
+            or len(complete) % 4
+            or not np.isfinite(complete).all()
+            or type(marker_id) is not int
+            or not 0 <= marker_id < len(complete) // 4
+        ):
+            raise ValueError("marker ID must identify four native board corners")
+        if (
+            type(minimum_corners) is not int
+            or minimum_corners < 4
+            or isinstance(maximum_reprojection_rms_px, (bool, np.bool_))
+            or not isinstance(maximum_reprojection_rms_px, (int, float, np.integer, np.floating))
+            or not np.isfinite(maximum_reprojection_rms_px)
+            or maximum_reprojection_rms_px <= 0
+        ):
+            raise ValueError("explicit positive residual limit and minimum >=4 corners required")
+        image = np.asarray(image)
+        if (
+            image.dtype != np.uint8
+            or image.ndim not in (2, 3)
+            or not image.size
+            or (image.ndim == 3 and image.shape[2] != 3)
+        ):
+            raise ValueError("marker region image must be nonempty uint8 grayscale or BGR")
+        size = [image.shape[1], image.shape[0]]
+        observation = self.observe(image)
+        if (
+            observation.get("found") is not True
+            or observation.get("pattern_sha256") != self.pattern_sha256
+            or observation.get("image_size") != size
+        ):
+            raise ValueError("matching native board observation required")
+        ids = observation.get("corner_indices", [])
+        objects = np.asarray(observation.get("object_points_m", []), dtype=float)
+        pixels = np.asarray(observation.get("image_points", []), dtype=float)
+        if (
+            not ids
+            or any(type(i) is not int or not 0 <= i < len(complete) for i in ids)
+            or len(set(ids)) != len(ids)
+            or type(observation.get("count")) is not int
+            or observation["count"] != len(ids)
+            or objects.shape != (len(ids), 3)
+            or pixels.shape != (len(ids), 2)
+            or not np.isfinite(pixels).all()
+            or (pixels < 0).any()
+            or (pixels >= size).any()
+            or not np.allclose(objects, complete[ids], rtol=0, atol=1e-8)
+        ):
+            raise ValueError(
+                "unique native corner identities and matching in-image points required"
+            )
+        excluded = list(range(4 * marker_id, 4 * marker_id + 4))
+        keep = np.array([i not in excluded for i in ids])
+        other = {
+            **observation,
+            "found": bool(keep.any()),
+            "count": int(keep.sum()),
+            "corner_indices": np.asarray(ids)[keep].tolist(),
+            "object_points_m": objects[keep].tolist(),
+            "image_points": pixels[keep].tolist(),
+        }
+        pose = estimate_board_pose(
+            other, camera_matrix, distortion, minimum_corners=minimum_corners
+        )
+        if pose["reprojection_rms_px"] > maximum_reprojection_rms_px:
+            raise ValueError("other-corner board reprojection RMS exceeds the explicit limit")
+        transform = np.asarray(pose["board_to_camera"])
+        target = complete[excluded]
+        if np.any((target @ transform[:3, :3].T + transform[:3, 3])[:, 2] <= 0):
+            raise ValueError("projected marker region is behind the camera")
+        quad = cv2.projectPoints(
+            target,
+            cv2.Rodrigues(transform[:3, :3])[0],
+            transform[:3, 3],
+            np.asarray(camera_matrix, dtype=float),
+            np.asarray(distortion, dtype=float),
+        )[0].reshape(4, 2)
+        if (
+            not np.isfinite(quad).all()
+            or (quad < 0).any()
+            or (quad >= size).any()
+            or not cv2.isContourConvex(quad.astype(np.float32))
+            or cv2.contourArea(quad.astype(np.float32), oriented=True) <= 0
+        ):
+            raise ValueError("projected marker region must be convex, clockwise and inside image")
+        return {
+            "marker_id": marker_id,
+            "pattern_sha256": self.pattern_sha256,
+            "image_size": size,
+            "region_corners_px": quad.tolist(),
+            "corner_source": "other_native_corners_in_same_image",
+            "excluded_target_corner_indices": excluded,
+            "source_corner_indices": other["corner_indices"],
+            "board_observation": observation,
+            "board_pose": pose,
+            "minimum_corners": minimum_corners,
+            "maximum_reprojection_rms_px": float(maximum_reprojection_rms_px),
+            "boundary_detected": False,
+            "target_identity_decoded": False,
+            "calibration_corners_accepted": False,
+            "motion_authorized": False,
+        }
 
     def decode_marker_region(self, image, corners_px):
         """Read an exact grid code inside an explicitly proposed quadrilateral.

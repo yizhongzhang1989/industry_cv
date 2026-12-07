@@ -10,6 +10,9 @@
 
 已记录：[2026-11-26 纽扣电池识别](cases/2026-11-26-button-battery/README.md)。
 
+[2026-12-07 固定图像区域的变化证据](cases/2026-12-07-fixed-region-change/README.md)
+记录固定参考、区域变化测量及其与场景通行判断的边界。
+
 ## 组织与回流
 
 每个案例使用 `cases/YYYY-MM-DD-场景名/README.md`；同一案例的图片放 `images/`，测量记录放 `metrics/`。算法测试使用的最小原图放 `tests/data/<能力>/`，避免在知识目录再复制一份原图。

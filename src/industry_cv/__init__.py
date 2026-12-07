@@ -4,6 +4,7 @@ from .acquisition.rtsp import CameraConfig, RTSPCamera
 from .acquisition.usb import USBCamera, USBCameraConfig
 from .core.frame import Frame
 from .detectors.button_battery import BatteryDetector, Detection, DetectorConfig
+from .detectors.region_change import inspect_region_change
 from .geometry.planar import PlanarCalibration
 from .geometry.contact_geometry import (
     plane_from_board_pose,
@@ -38,6 +39,7 @@ from .gaussian_cpu_renderer import GaussianCPURenderer
 VisionPipeline = ButtonBatteryPipeline
 
 __all__ = [
+    "inspect_region_change",
     "estimate_board_pose",
     "filter_board_observation",
     "bounded_camera_correction",

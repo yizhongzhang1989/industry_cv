@@ -31,6 +31,14 @@ from pathlib import Path
 import industry_cv
 from industry_cv import BatteryDetector, DetectorConfig, Frame, ButtonBatteryPipeline, VisionPipeline
 from industry_cv import load_profile
+from industry_cv import inspect_region_change
+import numpy as np
+reference = np.zeros((12, 16, 3), np.uint8)
+changed = reference.copy()
+changed[3:7, 5:9, 0] = 255
+inspection = inspect_region_change(reference, changed, [2, 2, 12, 10], pixel_threshold=40)
+assert inspection["largest_component_box_xyxy"] == [5, 3, 9, 7]
+assert inspection["changed_pixels"] == 16
 from industry_cv import CalibrationView, CameraCalibration, evaluate_corner_visits
 from industry_cv import reconstruct_scene, export_gaussian_dataset, train_gaussian_splats
 from industry_cv import export_gaussian_viewer, export_known_scene
